@@ -1,0 +1,8 @@
+;
+; OVH3.MAC - R31: table of jumps at the start of overlay 3 (3 bytes per entry)
+;
+.z80
+	cseg
+	extrn	LOADCF
+	jp	LOADCF
+	end

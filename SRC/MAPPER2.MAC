@@ -1,0 +1,207 @@
+;
+; MAPPER2.MAC - mapper memory of MSX-DOS 2 for MIDPLAY4 UI (from UFTP MAPPER.MAC)
+;
+; The program has more than 32 KB (pages 0, 1 and 2). Big read-only data live in 16 KB
+; segments of the primary mapper (ALL_SEG, EXTBIO D=4 E=2). A segment is put in page 2
+; (8000h-BFFFh) only during the copy and the original page 2 comes back at once, with
+; interrupts off. So this code and MPBUF must stay OUT of page 2: link it right after CK.
+;
+;   int  mpini()            free segments of the primary mapper (-1 = no MSX-DOS 2 mapper routines)
+;   int  mpall()            reserves a user segment, -1 = none free
+;   VOID mpfre(seg)         gives the segment back
+;   VOID mpn(n)             number of bytes (<= 128) of the next mpget
+;   VOID mpget(seg,off,dst) segment:off -> RAM at dst (n bytes, off + n <= 4000h; dst may be anywhere)
+;   VOID mpofs(off)         offset for mprdf (0..3FFFh)
+;   int  mprdf(seg,fh,n)    file fh -> segment:off, returns the bytes read (n + off <= 4000h)
+;   int  mperr()            MSX-DOS error of the last mprdf (0 = ok, C7h = end of file)
+;
+; MSX-C: 1st argument in HL, 2nd in DE, 3rd in BC, result in HL.
+;
+	.z80
+	cseg
+	public	MPINI@, MPALL@, MPFRE@, MPN@, MPGET@, MPPUT@, MPOFS@, MPRDF@, MPERR@
+
+EXTBIO	equ	0FFCAh
+BDOS	equ	0005h
+HOKVLD	equ	0FB20h
+
+mpseg:	db	0
+mpold:	db	0
+mpfh:	db	0
+mperv:	db	0
+mpoff:	dw	0
+mpcnt:	dw	0
+mpnv:	dw	0
+
+MPINI@:
+	ld	a,(HOKVLD)
+	and	1
+	jr	z,mpno
+	xor	a
+	ld	de,0402h
+	ld	hl,0
+	ld	c,0
+	call	EXTBIO
+	ld	a,h
+	or	l
+	jr	z,mpno
+	ld	(jall+1),hl
+	push	hl
+	ld	de,3
+	add	hl,de
+	ld	(jfre+1),hl
+	pop	hl
+	push	hl
+	ld	de,24h
+	add	hl,de
+	ld	(jput+1),hl
+	pop	hl
+	ld	de,27h
+	add	hl,de
+	ld	(jget+1),hl
+	ld	l,c
+	ld	h,0
+	ret
+mpno:	ld	hl,-1
+	ret
+
+MPALL@:
+	xor	a
+	ld	b,a
+	call	jall
+	jr	c,mpall1
+	ld	l,a
+	ld	h,0
+	ret
+mpall1:	ld	hl,-1
+	ret
+
+MPFRE@:
+	ld	a,l
+	ld	b,0
+	jp	jfre
+
+MPN@:
+	ld	(mpnv),hl
+	ret
+
+MPOFS@:
+	ld	(mpoff),hl
+	ret
+
+; mpget(seg, off, dst)
+MPGET@:
+	ld	a,l
+	ld	(mpseg),a
+	push	bc			; dst
+	ld	a,d
+	and	3Fh
+	or	80h
+	ld	h,a
+	ld	l,e			; HL = 8000h + off
+	ld	de,MPBUF
+	ld	bc,(mpnv)
+	call	mpmap
+	ld	a,b
+	or	c
+	jr	z,mpg1
+	ldir
+mpg1:	call	mpunm
+	pop	de			; dst
+	ld	hl,MPBUF
+	ld	bc,(mpnv)
+	ld	a,b
+	or	c
+	ret	z
+	ldir
+	ret
+
+; mpput(seg, off, src): RAM at src -> segment:off (n bytes, set by mpn, <= 128, off + n <= 4000h).
+; The bytes pass through MPBUF (src may be in page 2: it is copied before the segment is mapped).
+MPPUT@:
+	ld	a,l
+	ld	(mpseg),a
+	push	de			; off
+	ld	h,b
+	ld	l,c			; HL = src
+	ld	de,MPBUF
+	ld	bc,(mpnv)
+	ld	a,b
+	or	c
+	jr	z,mpp1
+	ldir
+mpp1:	pop	hl			; off
+	ld	a,h
+	and	3Fh
+	or	80h
+	ld	d,a
+	ld	e,l			; DE = 8000h + off
+	ld	hl,MPBUF
+	ld	bc,(mpnv)
+	call	mpmap
+	ld	a,b
+	or	c
+	jr	z,mpp2
+	ldir
+mpp2:	jp	mpunm
+; mprdf(seg, fh, n)
+MPRDF@:
+	ld	a,l
+	ld	(mpseg),a
+	ld	a,e
+	ld	(mpfh),a
+	ld	(mpcnt),bc
+	call	mpmap
+	ei
+	ld	hl,(mpoff)
+	ld	a,h
+	and	3Fh
+	or	80h
+	ld	d,a
+	ld	e,l
+	ld	a,(mpfh)
+	ld	b,a
+	ld	hl,(mpcnt)
+	ld	c,48h			; _READ
+	call	BDOS
+	ld	(mperv),a
+	jp	mpunm
+
+MPERR@:
+	ld	a,(mperv)
+	ld	l,a
+	ld	h,0
+	ret
+
+mpmap:	di
+	push	hl
+	push	de
+	push	bc
+	call	jget
+	ld	(mpold),a
+	ld	a,(mpseg)
+	call	jput
+	pop	bc
+	pop	de
+	pop	hl
+	ret
+
+mpunm:	push	hl
+	push	de
+	push	bc
+	ld	a,(mpold)
+	call	jput
+	pop	bc
+	pop	de
+	pop	hl
+	ei
+	ret
+
+jall:	jp	0
+jfre:	jp	0
+jput:	jp	0
+jget:	jp	0
+
+MPBUF:	ds	128
+
+	end

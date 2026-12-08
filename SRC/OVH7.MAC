@@ -1,0 +1,8 @@
+;
+; OVH7.MAC - V2 R02: overlay 7 (long names)
+;
+.z80
+	cseg
+	extrn	LFNSCA
+	jp	LFNSCA
+	end

@@ -1,0 +1,1022 @@
+;
+; SC7.MAC - V2: the text cells of MIDPLAY4 drawn in SCREEN 7 (512 x 212, 16 colours)
+;
+; The C code keeps writing "cells" (address = row * 80 + column, 80 x 24) with vwr/vfl as in
+; the text mode. Each cell becomes a 6 x 8 glyph drawn in pixels at x = 16 + 6 * column and
+; y = rowy[row] (a table the C code fills per screen). A copy of the cells is kept in the
+; VRAM page 1 (never shown), so the cells can be drawn again (highlight bar) and read back:
+;   10000h + cell    the character      (1920 bytes)
+;   10800h + cell    the colour byte    (foreground << 4 | background)
+;   11000h + code*8  the font (FONT.MAC, written by fntset through vraw)
+; A cell whose bit is set in btab (the old blink table) is drawn in the highlight colours vhl.
+; R03: the copy (cells, colours, font) moved to 0D400h (rows 212-255 of the page 0); the page 1 holds the atlas.
+; SCREEN 7 VRAM address = y * 256 + x / 2 (17 bits: R#14 = bits 16-14). x is always even.
+;
+	.z80
+	cseg
+	public	vwr@, vfl@, vrd@, vrend@, vcopy@, vraw@, vtxy@, vbox@, vhmmm@, s7on@, vwait@, vscr@
+	public	vink@, vhl@, rowy@, vrx@, vry@, vrw@, vrh@, vrc@, vmsx@, vmsy@, vmarg@
+	public	vfrz@
+	extrn	btab@
+
+CMD	equ	99h
+DAT	equ	98h
+IND	equ	9Bh
+
+; ---- globals the C code sets ----
+vink@:	defb	41h			; colours of new cells (fg << 4 | bg)
+vhl@:	defb	0Dh			; colours of the highlighted cells
+rowy@:	defs	24			; pixel y of each row
+vrx@:	defw	0			; vbox / vhmmm: destination x, y, width, height, colour
+vry@:	defw	0
+vrw@:	defw	0
+vrh@:	defw	0
+vrc@:	defb	0
+vmsx@:	defw	0			; vhmmm: source x, y; argument (bit 3 = upwards)
+vmsy@:	defw	0
+vmarg@:	defb	0
+
+; ---- state ----
+vbx:	defb	0			; byte x of the glyph (x / 2)
+vy:	defb	0			; pixel y
+vcur:	defb	0			; colours of the glyph being drawn
+vlast:	defb	0FFh			; colours of the pair table
+pairt:	defs	4			; bytes for the pixel pairs 00, 01, 10, 11
+gbuf:	defs	8
+cbuf:	defs	80			; a row of cells (characters)
+kbuf:	defs	80			; a row of cells (colours)
+vaddr:	defw	0			; current cell
+vcol:	defb	0			; its column
+vrow:	defb	0			; its row
+vsrc:	defw	0
+vstep:	defb	0			; 1 = vwr (source moves), 0 = vfl
+
+; R#14 = A, then the address HL (bits 13-0) for reading (B=0) or writing (B=40h); C = CMD on exit
+vsadr:	ld	c,CMD
+	out	(c),a
+	ld	a,8Eh
+	out	(c),a
+	out	(c),l
+	ld	a,h
+	and	3Fh
+	or	b
+	out	(c),a
+	ret
+
+; the pair table of the colours in A
+mkpair:	ld	(vlast),a
+	ld	(pairt+2),a		; 10: left = fg, right = bg
+	ld	e,a
+	and	0Fh
+	ld	d,a			; D = bg
+	ld	a,e
+	rrca
+	rrca
+	rrca
+	rrca
+	and	0Fh
+	ld	e,a			; E = fg
+	ld	a,d
+	rlca
+	rlca
+	rlca
+	rlca
+	or	d
+	ld	(pairt),a		; 00
+	ld	a,d
+	rlca
+	rlca
+	rlca
+	rlca
+	or	e
+	ld	(pairt+1),a		; 01
+	ld	a,e
+	rlca
+	rlca
+	rlca
+	rlca
+	or	e
+	ld	(pairt+3),a		; 11
+	ret
+
+; A = pair index 0-3 -> A = the byte (HL kept)
+plk:	push	hl
+	ld	hl,pairt
+	add	a,l
+	ld	l,a
+	jr	nc,plk1
+	inc	h
+plk1:	ld	a,(hl)
+	pop	hl
+	ret
+
+; draws character A at (vbx, vy) in the colours vcur.
+; R03: a blank = HMMV of the background; 21h-7Eh = HMMM of the glyph from the atlas of the colour pair
+; (page 1, 15 pairs x 16 lines, made on the first use of a pair); anything else = drawn by the CPU.
+; Interrupts are off only for a few microseconds at a time (the MIDI engine runs from them).
+rcell:	cp	' '
+	jp	z,rspace
+	push	af
+	ld	a,(abuild)
+	or	a
+	jr	nz,rccpu		; while the atlas is made: CPU
+	pop	af
+	cp	21h
+	jr	c,rccpu1
+	cp	7Fh
+	jr	nc,rccpu1
+	jp	ratlas
+rccpu:	pop	af
+rccpu1:	push	bc
+	push	de
+	push	hl
+	ld	l,a
+	ld	h,0
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	ld	de,2400h		; the font copy: 0E400h + code * 8 (bank 0C000h, R#14 = 3)
+	add	hl,de
+	ld	a,(vcur)
+	ld	b,a
+	ld	a,(vlast)
+	cp	b
+	ld	a,b
+	call	nz,mkpair
+	di
+	ld	a,3
+	ld	b,0
+	call	vsadr
+	ld	c,DAT
+	ld	hl,gbuf
+	ld	b,8
+rc1:	ini
+	nop
+	jr	nz,rc1
+	ei
+	ld	a,(vy)
+	ld	e,a			; E = pixel y (low 8 bits; vpg = 4 for the page 1)
+	ld	d,8
+	ld	hl,gbuf
+rc2:	push	hl
+	ld	b,(hl)			; the row of the glyph -> 3 bytes in obuf
+	ld	hl,obuf
+	ld	a,b
+	rlca
+	rlca
+	and	3
+	call	plk
+	ld	(hl),a
+	inc	hl
+	ld	a,b
+	rrca
+	rrca
+	rrca
+	rrca
+	and	3
+	call	plk
+	ld	(hl),a
+	inc	hl
+	ld	a,b
+	rrca
+	rrca
+	and	3
+	call	plk
+	ld	(hl),a
+	ld	c,CMD
+	ld	a,e
+	rlca
+	rlca
+	and	3
+	ld	hl,vpg
+	or	(hl)
+	di
+	out	(c),a			; R#14 = address bits 16-14
+	ld	a,8Eh
+	out	(c),a
+	ld	a,(vbx)
+	out	(c),a
+	ld	a,e
+	and	3Fh
+	or	40h
+	out	(c),a
+	ld	c,DAT
+	ld	a,(obuf)
+	out	(c),a
+	ld	a,(obuf+1)
+	nop
+	out	(c),a
+	ld	a,(obuf+2)
+	nop
+	out	(c),a
+	ei
+	pop	hl
+	inc	hl
+	inc	e
+	dec	d
+	jp	nz,rc2
+	di
+	xor	a
+	out	(CMD),a
+	ld	a,8Eh
+	out	(CMD),a			; R#14 = 0
+	ei
+	pop	hl
+	pop	de
+	pop	bc
+	ret
+
+; the glyph A (21h-7Eh) copied from the atlas of the pair vcur
+ratlas:	push	bc
+	push	de
+	push	hl
+	sub	21h
+	ld	e,a			; E = glyph index 0-93
+	ld	a,(vcur)
+	ld	hl,atp
+	ld	b,15
+	ld	c,0
+ra1:	cp	(hl)
+	jr	z,ra3
+	inc	hl
+	inc	c
+	djnz	ra1
+	push	de
+	call	abuild1			; not there: make it (C = the slot)
+	pop	de
+ra3:	ld	a,c			; C = slot
+	rlca
+	rlca
+	rlca
+	rlca				; slot * 16
+	ld	d,a
+	ld	a,e
+	cp	85
+	jr	c,ra4
+	sub	85
+	ld	e,a
+	ld	a,d
+	add	a,8
+	ld	d,a			; second band
+ra4:	ld	a,e			; SX = column * 6
+	ld	l,a
+	ld	h,0
+	add	hl,hl
+	ld	b,h
+	ld	c,l
+	add	hl,hl
+	add	hl,bc
+	ld	(amreg),hl		; SX
+	ld	l,d
+	ld	h,1
+	ld	(amreg+2),hl		; SY = 256 + slot * 16 + band * 8
+	ld	a,(vbx)
+	ld	l,a
+	ld	h,0
+	add	hl,hl
+	ld	(amreg+4),hl		; DX
+	ld	a,(vy)
+	ld	l,a
+	ld	h,0
+	ld	(amreg+6),hl		; DY
+	ld	hl,amreg
+	ld	a,32
+	ld	b,6
+	call	vregs			; R#32-43
+	xor	a
+	out	(IND),a			; R#44
+	out	(IND),a			; R#45
+	ld	a,0D0h
+	out	(IND),a			; R#46 HMMM
+	ei
+	pop	hl
+	pop	de
+	pop	bc
+	ret
+amreg:	defw	0, 0, 0, 0, 6, 8
+
+; makes the atlas of the pair vcur in the next slot (round robin). C <- the slot
+abuild1:
+	ld	a,(anext)
+	ld	c,a
+	inc	a
+	cp	15
+	jr	c,ab1
+	xor	a
+ab1:	ld	(anext),a
+	ld	b,0
+	ld	hl,atp
+	add	hl,bc
+	ld	a,(vcur)
+	ld	(hl),a
+	push	bc
+	ld	a,(vbx)
+	ld	(asavx),a
+	ld	a,(vy)
+	ld	(asavy),a
+	ld	a,1
+	ld	(abuild),a
+	ld	a,4
+	ld	(vpg),a			; draw into the page 1
+	ld	a,c
+	rlca
+	rlca
+	rlca
+	rlca
+	ld	(abase),a		; y of the slot (low 8 bits)
+	ld	b,94
+	ld	c,21h			; C = the code
+	ld	d,0			; D = column
+	ld	e,0			; E = band y offset
+ab2:	push	bc
+	push	de
+	ld	a,d
+	ld	l,a
+	add	a,a
+	add	a,l
+	ld	(vbx),a			; column * 3
+	ld	a,(abase)
+	add	a,e
+	ld	(vy),a
+	ld	a,c
+	call	rcell			; the CPU path (abuild = 1)
+	pop	de
+	pop	bc
+	inc	c
+	inc	d
+	ld	a,d
+	cp	85
+	jr	c,ab3
+	ld	d,0
+	ld	e,8
+ab3:	djnz	ab2
+	xor	a
+	ld	(abuild),a
+	ld	(vpg),a
+	ld	a,(asavx)
+	ld	(vbx),a
+	ld	a,(asavy)
+	ld	(vy),a
+	pop	bc
+	ret
+
+atp:	defb	0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh, 0FFh
+anext:	defb	0
+abuild:	defb	0
+abase:	defb	0
+asavx:	defb	0
+asavy:	defb	0
+vpg:	defb	0
+obuf:	defs	3
+
+; a blank cell at (vbx, vy): HMMV 6 x 8 in the background colour of vcur (all registers kept)
+rspace:	push	af
+	push	bc
+	push	de
+	push	hl
+	ld	a,(vbx)
+	ld	l,a
+	ld	h,0
+	add	hl,hl
+	ld	(sbreg),hl		; DX = 2 * byte x
+	ld	a,(vy)
+	ld	l,a
+	ld	a,(vpg)
+	rrca
+	rrca
+	and	1
+	ld	h,a			; DY (+ 256 in the page 1)
+	ld	(sbreg+2),hl
+	ld	hl,sbreg
+	ld	a,36
+	ld	b,4
+	call	vregs			; R#36-43
+	ld	a,(vcur)
+	and	0Fh
+	ld	b,a
+	rlca
+	rlca
+	rlca
+	rlca
+	or	b
+	out	(IND),a			; R#44 colour (both pixels of the byte)
+	xor	a
+	out	(IND),a			; R#45
+	ld	a,0C0h
+	out	(IND),a			; R#46 HMMV
+	ei
+	pop	hl
+	pop	de
+	pop	bc
+	pop	af
+	ret
+sbreg:	defw	0, 0, 6, 8
+
+; vaddr -> vcol, vrow, vbx, vy
+vpos:	ld	hl,(vaddr)
+	ld	b,0
+vp1:	ld	de,80
+	or	a
+	sbc	hl,de
+	jr	c,vp2
+	inc	b
+	jr	vp1
+vp2:	add	hl,de
+	ld	a,l
+	ld	(vcol),a
+	ld	a,b
+	ld	(vrow),a
+; vcol, vrow -> vbx, vy
+vxy:	ld	a,(vcol)
+	ld	b,a
+	add	a,a
+	add	a,b			; 3 * column
+	add	a,8			; (16 + 6 * column) / 2
+	ld	(vbx),a
+	ld	a,(vrow)
+	ld	e,a
+	ld	d,0
+	ld	hl,rowy@
+	add	hl,de
+	ld	a,(hl)
+	ld	(vy),a
+	ret
+
+; next cell (vaddr, vcol, vrow, vbx, vy)
+vnext:	ld	hl,(vaddr)
+	inc	hl
+	ld	(vaddr),hl
+	ld	a,(vcol)
+	inc	a
+	cp	80
+	jr	c,vn1
+	xor	a
+	ld	(vcol),a
+	ld	a,(vrow)
+	inc	a
+	ld	(vrow),a
+	jp	vxy
+vn1:	ld	(vcol),a
+	ld	a,(vbx)
+	add	a,3
+	ld	(vbx),a
+	ret
+
+; A = 0 when the cell vaddr is not highlighted
+vishl:	ld	hl,(vaddr)
+	ld	de,-480		; R03: btab covers the rows 6-20 only (cells 480-1679)
+	add	hl,de
+	jr	nc,vhno
+	ld	de,-1200
+	push	hl
+	add	hl,de
+	pop	hl
+	jr	c,vhno
+	ld	a,l
+	and	7
+	ld	b,a
+	srl	h
+	rr	l
+	srl	h
+	rr	l
+	srl	h
+	rr	l
+	ld	de,btab@
+	add	hl,de
+	ld	a,80h
+	inc	b
+vh1:	dec	b
+	jr	z,vh2
+	rrca
+	jr	vh1
+vh2:	and	(hl)
+	ret
+vhno:	xor	a
+	ret
+
+; writes n (<= 80) bytes from DE at page-1 offset HL; interrupts on at the end
+vput:	push	de
+	ld	de,1400h
+	add	hl,de		; the copy is at 0D400h + ofs (rows 212-255 of the page 0)
+	pop	de
+	di
+	push	bc
+	ld	a,3
+	ld	b,40h
+	call	vsadr
+	pop	bc
+	ld	b,c
+	ld	c,DAT
+	ex	de,hl
+vpu1:	ld	a,(hl)
+	out	(c),a
+	inc	hl
+	nop
+	djnz	vpu1
+	ei
+	ret
+
+; reads n (<= 80) bytes into DE from page-1 offset HL
+vget:	push	de
+	ld	de,1400h
+	add	hl,de
+	pop	de
+	di
+	push	bc
+	ld	a,3
+	ld	b,0
+	call	vsadr
+	pop	bc
+	ld	b,c
+	ld	c,DAT
+	ex	de,hl
+vge1:	ini
+	nop
+	jr	nz,vge1
+	ei
+	ret
+
+; VOID vwr(WORD cell, BYTE *src, WORD n)  /  VOID vfl(WORD cell, BYTE c, WORD n)
+vfl@:	ld	a,e
+	ld	(cbuf),a
+	ld	de,cbuf
+	xor	a
+	jr	vw0
+vwr@:	ld	a,1
+vw0:	ld	(vstep),a
+	call	vwsafe		; the VDP command must be over before the CPU writes
+	ld	(vsrc),de
+	ld	(vaddr),hl
+	ld	a,b
+	or	c
+	ret	z
+	push	bc
+	call	vpos
+	pop	bc
+vw1:	ld	a,b			; one row of cells at a time (n <= 80 per piece)
+	or	c
+	jp	z,vwend
+	ld	a,(vcol)
+	ld	e,a
+	ld	a,80
+	sub	e			; cells left in this row
+	ld	e,a
+	ld	d,0
+	ld	h,b
+	ld	l,c
+	or	a
+	sbc	hl,de
+	jr	nc,vw2			; n >= the rest of the row: take the rest of the row
+	ld	e,c			; else take n
+vw2:	push	bc			; total n
+	push	de			; this piece
+	ld	b,e			; B = cells of this piece
+	ld	hl,(vsrc)
+	ld	de,cbuf
+	ld	a,(vstep)
+	or	a
+	jr	nz,vw3
+	ld	a,(hl)			; vfl: the same character
+vw4:	ld	(de),a
+	inc	de
+	djnz	vw4
+	jr	vw5
+vw3:	ld	a,(hl)
+	ld	(de),a
+	inc	hl
+	inc	de
+	djnz	vw3
+	ld	(vsrc),hl
+vw5:	pop	bc			; C = cells of this piece
+	push	bc
+	ld	hl,kbuf			; the colours of the piece
+	ld	a,(vink@)
+	ld	b,c
+vw6:	ld	(hl),a
+	inc	hl
+	djnz	vw6
+	ld	hl,(vaddr)
+	ld	de,cbuf
+	call	vput			; the characters into the copy
+	pop	bc
+	push	bc
+	ld	hl,(vaddr)
+	ld	de,800h
+	add	hl,de
+	ld	de,kbuf
+	call	vput			; the colours
+	pop	bc
+	push	bc
+	ld	hl,cbuf
+	call	vdraw			; draw the piece
+	pop	de
+	pop	hl			; total n
+	or	a
+	sbc	hl,de
+	ld	b,h
+	ld	c,l
+	jp	vw1
+vwend:	ld	hl,0
+	ret
+
+; draws C cells from vaddr on: characters at HL, colours at kbuf; moves vaddr
+vdraw:	ld	de,kbuf
+vd1:	push	bc
+	push	hl
+	push	de
+	call	vishl
+	ld	a,(vhl@)
+	jr	nz,vd2
+	pop	de
+	push	de
+	ld	a,(de)
+vd2:	ld	(vcur),a
+	pop	de
+	pop	hl
+	ld	a,(hl)
+	cp	' '
+	jr	z,vsp			; R07: a run of blanks = one HMMV
+	push	hl
+	push	de
+	call	rcell
+	call	vnext
+	pop	de
+	pop	hl
+	pop	bc
+	inc	hl
+	inc	de
+	dec	c
+	jp	nz,vd1
+	ret
+
+; R07: blanks of the same colours side by side: one HMMV of 6 x n (was one HMMV per cell)
+vsp:	pop	bc			; C = cells left, this one included
+	ld	a,(vbx)
+	ld	(vrbx),a
+	ld	a,(vy)
+	ld	(vrvy),a
+	ld	a,(vcur)
+	ld	(vrcol),a
+	ld	b,0			; B = cells in the run
+vs1:	inc	b
+	push	bc
+	push	hl
+	push	de
+	call	vnext
+	pop	de
+	pop	hl
+	pop	bc
+	inc	hl
+	inc	de
+	dec	c
+	jr	z,vsend
+	ld	a,(hl)
+	cp	' '
+	jr	nz,vsend
+	push	bc
+	push	hl
+	push	de
+	call	vishl
+	ld	a,(vhl@)
+	jr	nz,vs2
+	pop	de
+	push	de
+	ld	a,(de)
+vs2:	pop	de
+	pop	hl
+	pop	bc
+	push	hl
+	ld	hl,vrcol
+	cp	(hl)
+	pop	hl
+	jr	z,vs1
+vsend:	push	bc
+	push	hl
+	push	de
+	ld	a,(vbx)
+	push	af
+	ld	a,(vy)
+	push	af
+	ld	a,(vrbx)
+	ld	(vbx),a
+	ld	a,(vrvy)
+	ld	(vy),a
+	ld	a,(vrcol)
+	ld	(vcur),a
+	ld	l,b
+	ld	h,0
+	add	hl,hl
+	ld	d,h
+	ld	e,l
+	add	hl,hl
+	add	hl,de			; 6 * n
+	ld	(sbreg+4),hl
+	call	rspace
+	ld	hl,6
+	ld	(sbreg+4),hl
+	pop	af
+	ld	(vy),a
+	pop	af
+	ld	(vbx),a
+	pop	de
+	pop	hl
+	pop	bc
+	ld	a,c
+	or	a
+	ret	z
+	jp	vd1
+vrbx:	defb	0
+vrvy:	defb	0
+vrcol:	defb	0
+
+; VOID vrend(WORD cell, WORD n): draws n cells (<= 80, one row) again from the copy
+vrend@:	call	vwsafe
+	ld	(vaddr),hl
+	ld	a,d
+	or	e
+	ret	z
+	push	de
+	call	vpos
+	pop	bc
+	push	bc
+	ld	hl,(vaddr)
+	ld	de,cbuf
+	call	vget
+	pop	bc
+	push	bc
+	ld	hl,(vaddr)
+	ld	de,800h
+	add	hl,de
+	ld	de,kbuf
+	call	vget
+	pop	bc
+	ld	hl,cbuf
+	call	vdraw
+	ld	hl,0
+	ret
+
+; VOID vrd(WORD ofs, BYTE *dst, WORD n): n (<= 80) bytes of the copy area (R03: the F-keys)
+vrd@:	call	vget
+	ld	hl,0
+	ret
+
+; VOID vcopy(WORD from, WORD to, WORD n): n cells (<= 80) of the copy (characters and colours)
+vcopy@:	push	de
+	push	hl
+	push	bc
+	ld	de,cbuf
+	call	vget
+	pop	bc
+	pop	hl
+	push	hl
+	push	bc
+	ld	de,800h
+	add	hl,de
+	ld	de,kbuf
+	call	vget
+	pop	bc
+	pop	hl
+	pop	de			; DE = to
+	push	de
+	push	bc
+	ex	de,hl
+	ld	de,cbuf
+	call	vput
+	pop	bc
+	pop	hl
+	ld	de,800h
+	add	hl,de
+	ld	de,kbuf
+	call	vput
+	ld	hl,0
+	ret
+
+; VOID vraw(WORD ofs, BYTE *src, WORD n): n bytes (<= 80) at 10000h + ofs (the font)
+vraw@:	call	vput
+	ld	hl,0
+	ret
+
+; VOID vtxy(int x, int y, char *s): a string at pixel x (even), y in the colours vink, no cells
+vtxy@:	call	vwsafe
+	ld	a,l
+	srl	h
+	rra
+	ld	(vbx),a
+	ld	a,e
+	ld	(vy),a
+	ld	a,(vink@)
+	ld	(vcur),a
+	ld	h,b
+	ld	l,c
+vt1:	ld	a,(hl)
+	or	a
+	jr	z,vt2
+	call	rcell
+	ld	a,(vbx)
+	add	a,3
+	ld	(vbx),a
+	inc	hl
+	jr	vt1
+vt2:	ld	hl,0
+	ret
+
+; vwait keeping every register
+vwsafe:	push	af
+	push	hl
+	call	vwait@
+	pop	hl
+	pop	af
+	ret
+
+; VOID vwait(): waits for the end of the VDP command (S#2 bit 0)
+vwait@:
+vwa1:	di			; R03: interrupts on between the polls (the MIDI engine needs them)
+	ld	a,2
+	out	(CMD),a
+	ld	a,8Fh
+	out	(CMD),a		; R#15 = 2
+	in	a,(CMD)
+	ld	h,a
+	xor	a
+	out	(CMD),a
+	ld	a,8Fh
+	out	(CMD),a		; R#15 = 0
+	ei
+	ld	a,h
+	rrca
+	jr	c,vwa1
+	ld	hl,0
+	ret
+
+; writes the words at HL (B words) to the VDP registers from R#A on (indirect, auto increment)
+vregs:	push	af
+	push	bc
+	push	hl
+	call	vwait@
+	pop	hl
+	pop	bc
+	pop	af
+	di
+	out	(CMD),a
+	ld	a,91h			; R#17 = first register, auto increment
+	out	(CMD),a
+	ld	c,IND
+vrg1:	outi
+	inc	b
+	outi
+	jr	nz,vrg1
+	ret
+
+; VOID vbox(): LMMV of vrw x vrh pixels at (vrx, vry) in colour vrc (any x: 1-pixel borders)
+vbox@:	ld	a,(vrc@)
+	ld	(vbcl),a
+	ld	b,80h			; LMMV
+	ld	a,(vrx@)
+	ld	c,a
+	ld	a,(vrw@)
+	or	c
+	rrca
+	jr	c,vbx1
+	ld	a,(vbcl)
+	ld	c,a
+	rlca
+	rlca
+	rlca
+	rlca
+	or	c
+	ld	(vbcl),a		; both pixels of a byte
+	ld	b,0C0h		; HMMV: 4 times faster
+vbx1:	ld	a,b
+	ld	(vbcmd),a
+	ld	hl,vrx@
+	ld	de,vbreg
+	ld	bc,8
+	ldir				; DX, DY, NX, NY
+	ld	hl,vbreg
+	ld	a,36
+	ld	b,4
+	call	vregs			; R#36-43
+	ld	a,(vbcl)
+	out	(IND),a			; R#44 colour
+	xor	a
+	out	(IND),a			; R#45 argument
+	ld	a,(vbcmd)
+	out	(IND),a			; R#46 HMMV or LMMV
+	ei
+	ld	hl,0
+	ret
+vbreg:	defs	8
+vbcl:	defb	0
+vbcmd:	defb	0
+
+; VOID vhmmm(): HMMM from (vmsx, vmsy) to (vrx, vry), vrw x vrh, argument vmarg
+vhmmm@:	ld	hl,vmsx@
+	ld	de,vmreg
+	ld	bc,4
+	ldir
+	ld	hl,vrx@
+	ld	bc,8
+	ldir
+	ld	hl,vmreg
+	ld	a,32
+	ld	b,6
+	call	vregs			; R#32-43
+	xor	a
+	out	(IND),a			; R#44
+	ld	a,(vmarg@)
+	out	(IND),a			; R#45
+	ld	a,0D0h
+	out	(IND),a			; R#46 HMMM
+	ei
+	ld	hl,0
+	ret
+vmreg:	defs	12
+
+; VOID vscr(int on): R03: the display on (1) or off (0) - R#1 bit 6, the other bits of RG1SAV kept
+; (bit 5 = the frame interrupt stays on: the JIFFY and the MIDI engine need it)
+vscr@:	ld	a,(0F3E0h)
+	res	6,a
+	bit	0,l
+	jr	z,vsc1
+	set	6,a
+vsc1:	ld	(0F3E0h),a
+	di
+	out	(CMD),a
+	ld	a,81h
+	out	(CMD),a
+	ei
+	ld	hl,0
+	ret
+; VOID vfrz(int on): on = 1: the page 0 is copied to the page 1, which is shown (with the hourglass sprites)
+; while the next window is drawn in the page 0; on = 0: back to the page 0. The copy destroys the glyph atlas:
+; no atlas while frozen (abuild), and it is made again afterwards.
+vfrz@:	bit	0,l
+	jr	z,vfr0
+	ld	hl,fzreg
+	ld	a,32
+	ld	b,6
+	call	vregs			; R#32-43
+	xor	a
+	out	(IND),a
+	out	(IND),a
+	ld	a,0D0h
+	out	(IND),a			; R#46 HMMM
+	ei
+	ld	a,1
+	ld	(abuild),a
+	ld	bc,3F00h		; show the page 1, sprites on
+	jr	vfr1
+vfr0:	ld	(abuild),a		; A may be anything here: set below
+	xor	a
+	ld	(abuild),a
+	ld	(anext),a
+	ld	hl,atp
+	ld	b,15
+vfr2:	ld	(hl),0FFh
+	inc	hl
+	djnz	vfr2
+	ld	bc,1F02h		; show the page 0, sprites off
+vfr1:	call	vwsafe
+	ei
+	halt				; flip at the start of a frame
+	ld	a,(0FFE7h)		; RG8SAV
+	and	0FDh
+	or	c
+	ld	(0FFE7h),a
+	di
+	out	(CMD),a
+	ld	a,88h
+	out	(CMD),a			; R#8
+	ld	a,b
+	out	(CMD),a
+	ld	a,82h
+	out	(CMD),a			; R#2
+	ei
+	ld	hl,0
+	ret
+fzreg:	defw	0, 0, 0, 256, 512, 212
+
+; VOID s7on(int mode): SCREEN 5/7 through the BIOS (CHGMOD), border and back black, sprites off
+s7on@:	push	ix
+	push	iy
+	ld	a,1
+	ld	(0F3EAh),a		; BAKCLR
+	ld	(0F3EBh),a		; BDRCLR
+	ld	a,l			; the screen mode (5 for the splash, 7)
+	ld	iy,(0FCC0h)
+	ld	ix,005Fh		; CHGMOD
+	call	001Ch			; CALSLT
+	di
+	ld	a,(0FFE7h)		; RG8SAV
+	or	2			; sprites off
+	ld	(0FFE7h),a
+	out	(CMD),a
+	ld	a,88h
+	out	(CMD),a
+	ei
+	pop	iy
+	pop	ix
+	ld	hl,0
+	ret
+
+	end

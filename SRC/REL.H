@@ -1,0 +1,2 @@
+/* V2: SCREEN 7 */
+#define UIREL "MIDPLAY4 V2 R15"

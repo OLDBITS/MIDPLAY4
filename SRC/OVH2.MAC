@@ -1,0 +1,10 @@
+;
+; OVH2.MAC - R31: table of jumps at the start of overlay 2 (3 bytes per entry)
+;
+.z80
+	cseg
+	extrn	HELPLO, DRAWHE, HELPKE
+	jp	HELPLO
+	jp	DRAWHE
+	jp	HELPKE
+	end

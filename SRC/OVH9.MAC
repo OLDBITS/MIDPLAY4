@@ -1,0 +1,8 @@
+;
+; OVH9.MAC - V2 R02: overlay 9 (messages of a failed song)
+;
+.z80
+	cseg
+	extrn	ERRFN@
+	jp	ERRFN@
+	end

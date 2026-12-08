@@ -1,0 +1,14 @@
+MIDPLAY4 V2 R15 - 08-12-2026
+Testada no openMSX (CIEL_Expert-Turbo, TPA D606h: 28 vagas de trilha). Expert3 real ainda NAO.
+A anterior (R14) esta em C:\MIDPLAY4\_BUILD\V2\REL\R14.
+
+Copie estes arquivos para a mesma pasta do MSX e rode: MIDPLAY4
+  UI.OVL (mudou), MIDPLAY4.COM, MIDPLAY4.HLP, PATCH.DAT, GMNAMES.DAT
+
+Correcao em teste (lixo na tela no Expert3): o fundo e lido do UI.OVL a cada troca de tela, sem copia
+na mapper, e a pintura nunca passa do fim da tela (a area das letras fica protegida).
+
+MIDPLAY4.COM  46080 bytes  SHA-256 3C5698906AEB2088A7D37EF029498BB332BB073B401ECC3D985B341BB706E3AE
+UI.OVL        19522 bytes  SHA-256 F0B81D8CB9EFCEDDF9EBE952EA750991C3FA8526956AB9D6D5B4EDC357C6BE08
+MIDPLAY4.HLP   5852 bytes  SHA-256 70632421A111B359E2A704E16F485F509DDB74207DBF6368CCE7F687B7710377
+Historico e fontes: C:\MIDPLAY4\_BUILD\V2\REL\R15

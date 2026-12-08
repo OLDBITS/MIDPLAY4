@@ -1,0 +1,11 @@
+;
+; OVH8.MAC - V2 R02: overlay 8 (splash); R08: + PINIT and the exit
+;
+.z80
+	cseg
+	extrn	SPLASH, PINIT8, UEXIT8, BGL8
+	jp	SPLASH
+	jp	PINIT8
+	jp	UEXIT8
+	jp	BGL8
+	end

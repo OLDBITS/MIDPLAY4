@@ -1,0 +1,38 @@
+;
+; SPLA.MAC - V2 overlay 8 (with UIPSP.C): n bytes into the VRAM of SCREEN 5 at a linear address
+; VOID vw5(WORD addr, BYTE *src, WORD n)   addr < 8000h, n <= 255
+;
+	.z80
+	cseg
+	public	VW5@
+
+VW5@:	di
+	ld	a,h
+	rlca
+	rlca
+	and	3			; address bits 15-14 -> R#14
+	out	(99h),a
+	ld	a,8Eh
+	out	(99h),a
+	ld	a,l
+	out	(99h),a
+	ld	a,h
+	and	3Fh
+	or	40h
+	out	(99h),a
+	ld	b,c
+	ex	de,hl
+vw51:	ld	a,(hl)
+	out	(98h),a
+	inc	hl
+	nop
+	djnz	vw51
+	xor	a
+	out	(99h),a
+	ld	a,8Eh
+	out	(99h),a
+	ei
+	ld	hl,0
+	ret
+
+	end

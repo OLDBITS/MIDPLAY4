@@ -1,0 +1,14 @@
+# musicas e kit de compilacao de terceiros nao entram no repositorio
+*.[Mm][Ii][Dd]
+*.[Rr][Ee][Ll]
+M80.COM
+DRLINK.COM
+CF.COM
+CG.COM
+CONIO.H
+IO.H
+STDIO.H
+# saidas
+OUT/
+*.dsk
+__pycache__/

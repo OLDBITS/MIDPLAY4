@@ -1,0 +1,1206 @@
+;
+; FONT.MAC - custom character patterns of MPLAY4 (adjustments 18.7)
+;
+; HOW TO ADD OR CHANGE A CHARACTER
+;   Copy a block below and change the character code and the 8 rows.
+;   One block = the character code (00h-FFh) followed by 8 rows, top row
+;   first, written in binary with the suffix b; bit 7 (left) to bit 0:
+;   1 = pixel on (foreground colour), 0 = off (background colour).
+;   In 80 columns the VDP shows only bits 7-2 (6 pixels per character);
+;   bits 1-0 are shown in 40 columns only.
+;   The number of blocks is counted by the assembler (fntn below), there
+;   is no counter to update. A code may appear only once.
+;   Room: every block takes 9 bytes of bank 2; MPLAY4.COM must stay below
+;   the TPA top of the MSX (about 80 blocks fit, see DOC\ARCH.TXT 8).
+;
+; WHEN IT IS USED
+;   fntset is called once at start-up, right after the 80-column screen is
+;   set (PLAYER.C pl_init -> scr_init, then fnt_ld). The patterns stay for
+;   the whole run; at the exit the BIOS INITXT (SCREEN.C scr_done) loads
+;   the ROM font again.
+;   The pattern generator table address comes from the VDP register R#4
+;   (copy RG4SAV, F3E3h): (R#4 & 3Fh) * 800h, 1000h in 80 columns
+;   (adjustments 18.1; TXTCGP holds the 40-column value 0800h). Only the
+;   first 64 KB of VRAM are addressed (true for the text modes).
+;
+; Bank 2: called through the resident stub fnt@ld (CRT.MAC) and the jump
+; at 8015h (BANK2.MAC). vwr@ (SYSASM.MAC) writes to the VRAM.
+;
+	.z80
+	cseg
+	public	fntset
+	extrn	vraw@			; V2: the font goes to the copy in the VRAM page 1 (SC7.MAC), 11000h + code * 8
+
+; VOID fnt_ld(): writes every block of fnttab to the pattern table
+fntset:	ld	a,fntn
+	or	a
+	ret	z
+	ld	b,a
+	ld	hl,fnttab
+fs1:	push	bc
+	ld	a,(hl)			; character code
+	inc	hl
+	push	hl			; -> its 8 rows
+	ld	l,a
+	ld	h,0
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl			; code * 8
+	ld	a,10h
+	add	a,h
+	ld	h,a			; HL = 1000h + code * 8 (offset in the page-1 copy)
+	pop	de			; DE = rows
+	push	de
+	ld	bc,8
+	call	vraw@			; vraw(ofs, src, 8)
+	pop	hl
+	ld	bc,8
+	add	hl,bc			; next block
+	pop	bc
+	djnz	fs1
+	ret
+
+; ---------------------------------------------------------------------
+; character table: code, then 8 rows (bit 7 = left pixel)
+; ---------------------------------------------------------------------
+fnttab:
+
+; ---- EXPCGA: CGA-style ASCII 20h-7Eh (from FONTCGA.MAC), replaces the newchar.asc digits/letters ----
+
+; ---- Fonte CGA, codigos 20h-7Eh (CGA80.INC), no FIM da tabela: vence codigos repetidos ----
+; CGA80.INC - fonte estilo CGA, codigos 20h-7Eh
+; Blocos no formato do FONT.MAC do UFTP: codigo + 8 linhas (bit 7 = esquerda).
+; Para usar: copiar para dentro de fnttab, antes de fntend.
+
+; ---- 20h:   ----
+	defb	20h
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 21h: ! ----
+	defb	21h
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 22h: " ----
+	defb	22h
+	defb	11011000b
+	defb	11011000b
+	defb	10010000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 23h: # ----
+	defb	23h
+	defb	00000000b
+	defb	01010000b
+	defb	11111000b
+	defb	01010000b
+	defb	01010000b
+	defb	11111000b
+	defb	01010000b
+	defb	00000000b
+
+; ---- 24h: $ ----
+	defb	24h
+	defb	01100000b
+	defb	01111000b
+	defb	11000000b
+	defb	01110000b
+	defb	00011000b
+	defb	11110000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 25h: % ----
+	defb	25h
+	defb	00000000b
+	defb	11001000b
+	defb	11011000b
+	defb	00110000b
+	defb	01100000b
+	defb	11011000b
+	defb	10011000b
+	defb	00000000b
+
+; ---- 26h: & ----
+	defb	26h
+	defb	01100000b
+	defb	11010000b
+	defb	01100000b
+	defb	01101000b
+	defb	11011000b
+	defb	11010000b
+	defb	01101000b
+	defb	00000000b
+
+; ---- 27h: apostrofo ----
+	defb	27h
+	defb	01100000b
+	defb	01100000b
+	defb	11000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 28h: ( ----
+	defb	28h
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	01100000b
+	defb	00110000b
+	defb	00000000b
+
+; ---- 29h: ) ----
+	defb	29h
+	defb	11000000b
+	defb	01100000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 2Ah: * ----
+	defb	2Ah
+	defb	00000000b
+	defb	11011000b
+	defb	01110000b
+	defb	11111000b
+	defb	01110000b
+	defb	11011000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 2Bh: + ----
+	defb	2Bh
+	defb	00000000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 2Ch: , ----
+	defb	2Ch
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	01100000b
+	defb	01100000b
+	defb	11000000b
+
+; ---- 2Dh: - ----
+	defb	2Dh
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	11110000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 2Eh: . ----
+	defb	2Eh
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 2Fh: / ----
+	defb	2Fh
+	defb	00011000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	01100000b
+	defb	11000000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 30h: 0 ----
+	defb	30h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 31h: 1 ----
+	defb	31h
+	defb	01100000b
+	defb	11100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 32h: 2 ----
+	defb	32h
+	defb	01110000b
+	defb	11011000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 33h: 3 ----
+	defb	33h
+	defb	01110000b
+	defb	11011000b
+	defb	00011000b
+	defb	00110000b
+	defb	00011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 34h: 4 ----
+	defb	34h
+	defb	00011000b
+	defb	00111000b
+	defb	01111000b
+	defb	11011000b
+	defb	11111000b
+	defb	00011000b
+	defb	00011000b
+	defb	00000000b
+
+; ---- 35h: 5 ----
+	defb	35h
+	defb	11111000b
+	defb	11000000b
+	defb	11110000b
+	defb	00011000b
+	defb	00011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 36h: 6 ----
+	defb	36h
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 37h: 7 ----
+	defb	37h
+	defb	11111000b
+	defb	00011000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 38h: 8 ----
+	defb	38h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 39h: 9 ----
+	defb	39h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 3Ah: : ----
+	defb	3Ah
+	defb	00000000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 3Bh: ; ----
+	defb	3Bh
+	defb	00000000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+	defb	01100000b
+	defb	01100000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 3Ch: < ----
+	defb	3Ch
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	01100000b
+	defb	00110000b
+	defb	00011000b
+	defb	00000000b
+
+; ---- 3Dh: = ----
+	defb	3Dh
+	defb	00000000b
+	defb	00000000b
+	defb	11111000b
+	defb	00000000b
+	defb	11111000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 3Eh: > ----
+	defb	3Eh
+	defb	11000000b
+	defb	01100000b
+	defb	00110000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 3Fh: ? ----
+	defb	3Fh
+	defb	01110000b
+	defb	11011000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	00000000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 40h: @ ----
+	defb	40h
+	defb	01110000b
+	defb	10001000b
+	defb	10111000b
+	defb	10101000b
+	defb	10111000b
+	defb	10000000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 41h: A ----
+	defb	41h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 42h: B ----
+	defb	42h
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 43h: C ----
+	defb	43h
+	defb	01110000b
+	defb	11011000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 44h: D ----
+	defb	44h
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 45h: E ----
+	defb	45h
+	defb	11111000b
+	defb	11000000b
+	defb	11000000b
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 46h: F ----
+	defb	46h
+	defb	11111000b
+	defb	11000000b
+	defb	11000000b
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 47h: G ----
+	defb	47h
+	defb	01111000b
+	defb	11000000b
+	defb	11000000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 48h: H ----
+	defb	48h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 49h: I ----
+	defb	49h
+	defb	11110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 4Ah: J ----
+	defb	4Ah
+	defb	00111000b
+	defb	00011000b
+	defb	00011000b
+	defb	00011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 4Bh: K ----
+	defb	4Bh
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11100000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 4Ch: L ----
+	defb	4Ch
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 4Dh: M ----
+	defb	4Dh
+	defb	10001000b
+	defb	11011000b
+	defb	11111000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 4Eh: N ----
+	defb	4Eh
+	defb	10001000b
+	defb	11001000b
+	defb	11101000b
+	defb	11111000b
+	defb	10111000b
+	defb	10011000b
+	defb	10001000b
+	defb	00000000b
+
+; ---- 4Fh: O ----
+	defb	4Fh
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 50h: P ----
+	defb	50h
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 51h: Q ----
+	defb	51h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00111000b
+	defb	00000000b
+
+; ---- 52h: R ----
+	defb	52h
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 53h: S ----
+	defb	53h
+	defb	01110000b
+	defb	11011000b
+	defb	11000000b
+	defb	01110000b
+	defb	00011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 54h: T ----
+	defb	54h
+	defb	11110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 55h: U ----
+	defb	55h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 56h: V ----
+	defb	56h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00100000b
+	defb	00000000b
+
+; ---- 57h: W ----
+	defb	57h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	11111000b
+	defb	11011000b
+	defb	10001000b
+	defb	00000000b
+
+; ---- 58h: X ----
+	defb	58h
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00100000b
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 59h: Y ----
+	defb	59h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 5Ah: Z ----
+	defb	5Ah
+	defb	11111000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 5Bh: [ ----
+	defb	5Bh
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 5Ch: \ ----
+	defb	5Ch
+	defb	11000000b
+	defb	11000000b
+	defb	01100000b
+	defb	01100000b
+	defb	00110000b
+	defb	00011000b
+	defb	00011000b
+	defb	00000000b
+
+; ---- 5Dh: ] ----
+	defb	5Dh
+	defb	11110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 5Eh: ^ ----
+	defb	5Eh
+	defb	00100000b
+	defb	01110000b
+	defb	11011000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 5Fh: _ ----
+	defb	5Fh
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	11111000b
+
+; ---- 60h: ` ----
+	defb	60h
+	defb	01100000b
+	defb	01100000b
+	defb	00110000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 61h: a ----
+	defb	61h
+	defb	00000000b
+	defb	00000000b
+	defb	01110000b
+	defb	00011000b
+	defb	01111000b
+	defb	11011000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 62h: b ----
+	defb	62h
+	defb	11000000b
+	defb	11000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 63h: c ----
+	defb	63h
+	defb	00000000b
+	defb	00000000b
+	defb	01110000b
+	defb	11011000b
+	defb	11000000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 64h: d ----
+	defb	64h
+	defb	00011000b
+	defb	00011000b
+	defb	01111000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 65h: e ----
+	defb	65h
+	defb	00000000b
+	defb	00000000b
+	defb	01110000b
+	defb	11011000b
+	defb	11111000b
+	defb	11000000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 66h: f ----
+	defb	66h
+	defb	00111000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 67h: g ----
+	defb	67h
+	defb	00000000b
+	defb	00000000b
+	defb	01111000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00011000b
+	defb	11110000b
+
+; ---- 68h: h ----
+	defb	68h
+	defb	11000000b
+	defb	11000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 69h: i ----
+	defb	69h
+	defb	01100000b
+	defb	00000000b
+	defb	11100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 6Ah: j ----
+	defb	6Ah
+	defb	00011000b
+	defb	00000000b
+	defb	00111000b
+	defb	00011000b
+	defb	00011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+
+; ---- 6Bh: k ----
+	defb	6Bh
+	defb	11000000b
+	defb	11000000b
+	defb	11011000b
+	defb	11110000b
+	defb	11100000b
+	defb	11110000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 6Ch: l ----
+	defb	6Ch
+	defb	11100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 6Dh: m ----
+	defb	6Dh
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11111000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 6Eh: n ----
+	defb	6Eh
+	defb	00000000b
+	defb	00000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 6Fh: o ----
+	defb	6Fh
+	defb	00000000b
+	defb	00000000b
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 70h: p ----
+	defb	70h
+	defb	00000000b
+	defb	00000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+
+; ---- 71h: q ----
+	defb	71h
+	defb	00000000b
+	defb	00000000b
+	defb	01111000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00011000b
+	defb	00011000b
+
+; ---- 72h: r ----
+	defb	72h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 73h: s ----
+	defb	73h
+	defb	00000000b
+	defb	00000000b
+	defb	01111000b
+	defb	11000000b
+	defb	01110000b
+	defb	00011000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 74h: t ----
+	defb	74h
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01101000b
+	defb	00110000b
+	defb	00000000b
+
+; ---- 75h: u ----
+	defb	75h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 76h: v ----
+	defb	76h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00100000b
+	defb	00000000b
+
+; ---- 77h: w ----
+	defb	77h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	11111000b
+	defb	01010000b
+	defb	00000000b
+
+; ---- 78h: x ----
+	defb	78h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	01110000b
+	defb	00100000b
+	defb	01110000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 79h: y ----
+	defb	79h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00011000b
+	defb	11110000b
+
+; ---- 7Ah: z ----
+	defb	7Ah
+	defb	00000000b
+	defb	00000000b
+	defb	11111000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 7Bh: { ----
+	defb	7Bh
+	defb	00111000b
+	defb	01100000b
+	defb	01100000b
+	defb	11000000b
+	defb	01100000b
+	defb	01100000b
+	defb	00111000b
+	defb	00000000b
+
+; ---- 7Ch: | ----
+	defb	7Ch
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 7Dh: } ----
+	defb	7Dh
+	defb	11100000b
+	defb	00110000b
+	defb	00110000b
+	defb	00011000b
+	defb	00110000b
+	defb	00110000b
+	defb	11100000b
+	defb	00000000b
+
+; ---- 7Eh: ~ ----
+	defb	7Eh
+	defb	00000000b
+	defb	01101000b
+	defb	10110000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- MIDPLAY4 blocks kept from R33 (frame, LED, VU, bar, pan, A5h, 0Eh, D7h) ----
+
+; ---- &HD7: fine checker, shadow of the MPLAY4 logo (17.3) ----
+
+; ---- UIP1 (MIDI OPL4 INTERFACE prototype): double frame, VU cell and voice
+;      glyphs, codes 80h-86h, 88h and 90h; the 6-pixel cell uses bits 7-2. The
+;      empty VU cell and the progress background use D7h, the checker of
+;      the MPLAY4 logo shadow (above), not a new glyph ----
+
+; ---- &H80: double horizontal (UIP1 frame/bar glyphs) ----
+
+; ---- &H81: double vertical (UIP1 frame/bar glyphs) ----
+
+; ---- &H82: double corner top left (UIP1 frame/bar glyphs) ----
+
+; ---- &H83: double corner top right (UIP1 frame/bar glyphs) ----
+
+; ---- &H89: double corner bottom left (moved from 84h; 84h/85h are the LED) ----
+
+; ---- &H8A: double corner bottom right (moved from 85h) ----
+
+; ---- &H84: LED off (hollow circle) and &H85: LED on (filled circle). The same
+;      patterns as the Japanese MSX ROM font, redefined here so that every
+;      language shows the same glyphs (6 pixels: bits 7-2) ----
+
+
+; ---- &H86: VU cell on / progress bar (6 pixels wide, last row blank: gap between bars) ----
+
+; ---- &H90: full block (whole cell, 8 rows; spare glyph) ----
+
+; ---- U03: title delimiters of a DOUBLE frame (CP437 style: single vertical stroke, the two horizontal lines
+;      of the frame arrive from one side): &H8B left delimiter (like a double-line T with the lines on the left),
+;      &H8C right delimiter ----
+
+
+; ---- &H88: voice on (UIP1 frame/bar glyphs) ----
+
+; ---- &HA0: progress bar of the TIME (triangle, reference: &HCF of the international table) ----
+	; middle dot of the Japanese table (A5h), the same in every font: the free voices of the Voices box
+
+	; music note (01h 4Eh = code 0Eh of the international table), the same in every font: the played part of the Time bar
+
+; ---- R30: channel volume bar (3 cells, 6 bars; 4 levels), 8th row blank ----
+; (see above)
+
+; (see above)
+
+; (see above)
+
+; ---- R30: channel pan, left / centre / right ----
+; (see above)
+
+; (see above)
+
+; (see above)
+
+; (see above)
+
+; ---- template: copy, remove the ';' and set the code and rows ----
+;	defb	0xxh
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+
+; ---- R03: F8h = the degree sign (N° in the QUEUE); the text-mode glyphs (frames, LEDs, bars) are not used in SCREEN 7 ----
+	defb	0F8h
+	defb	01100000b
+	defb	10010000b
+	defb	01100000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+fntend:
+fntn	equ	(fntend-fnttab)/9	; number of blocks
+	if	((fntend-fnttab) mod 9) ne 0
+	.printx	'FONT.MAC: every block must be 1 code + 8 rows'
+	defb	fnterr			; undefined: stops the build
+	endif
+
+	end

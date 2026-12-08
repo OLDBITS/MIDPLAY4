@@ -1,0 +1,171 @@
+;
+; BGL.MAC - V2 R10: overlay 8, bgload(p) = the fixed layer of window p (0 PLAY, 1 BROWSE, 3 HELP; pairs
+; count,byte of the SCREEN 7 rows 0..211) painted straight into the VRAM page 0 with the display on.
+; R13: the three layers are inside UI.OVL. After the 32 bytes of the overlay table comes the header of the
+; layers, 3 entries of 12 bytes (name 8, position 2, size 2), written by OVLPACK.
+; R15: no mapper copy: the layer is read from UI.OVL at every switch (garbage on a real Expert3 with the
+; copy). Never more than the 54272 bytes of the 212 rows are written (cells and font live after them).
+;
+.z80
+	public	BGL8
+	extrn	FIOPNP, FIORED, FIOSEK, FIOCLS, VSCR@, VWAIT@, BTAB@
+BUFSZ	equ	128
+	cseg
+
+BGL8:	ld	a,l
+	ld	(pn),a
+	ld	hl,BTAB@		; what clr() did: no highlighted cells
+	ld	de,BTAB@+1
+	ld	bc,149
+	ld	(hl),0
+	ldir
+	call	fopen
+	call	start
+d1:	call	rd
+	jp	z,fclose
+	call	vout
+	jr	d1
+
+; open UI.OVL at the layer of window pn: (left) = its bytes (0 when anything fails: nothing is painted)
+fopen:	ld	hl,fname
+	call	FIOPNP
+	ld	(fh),hl
+	ld	a,(pn)			; entry 0, 1, 2 = window 0, 1, 3
+	ld	b,a
+	srl	a
+	ld	c,a
+	ld	a,b
+	sub	c
+	add	a,a
+	add	a,a
+	ld	b,a
+	add	a,a
+	add	a,b			; * 12
+	add	a,40			; 32 + the name
+	ld	l,a
+	ld	h,0
+	ld	(sk),hl
+	ld	l,h
+	ld	(sk+2),hl
+	call	seek
+	ld	hl,(fh)
+	ld	de,sk
+	ld	bc,4			; position, size
+	call	FIORED
+	ld	hl,(sk+2)
+	ld	(left),hl
+	ld	hl,0
+	ld	(sk+2),hl
+seek:	ld	hl,(fh)
+	ld	de,sk			; a U32
+	ld	bc,0			; FIO_SET
+	jp	FIOSEK
+
+; HL = at most BUFSZ
+minb:	ld	de,BUFSZ
+	or	a
+	sbc	hl,de
+	jr	c,m1
+	ex	de,hl
+	ret
+m1:	add	hl,de
+	ret
+
+; HL = (nn) = bytes read, Z = end of the layer or error
+rd:	ld	hl,(left)
+	call	minb
+	ld	b,h
+	ld	c,l
+	ld	hl,(fh)
+	ld	de,buf
+	call	FIORED
+	ld	(nn),hl
+	ld	a,h
+	or	l
+	ret	z
+	inc	hl
+	ld	a,h
+	or	l
+	ret	z
+	ld	hl,(left)
+	ld	de,(nn)
+	sbc	hl,de
+	ld	(left),hl
+	ex	de,hl			; HL = bytes read, NZ
+	ld	a,h
+	or	l
+	ret
+
+fclose:	ld	hl,(fh)
+	jp	FIOCLS
+
+; display on, VRAM write address 00000h
+start:	ld	hl,54272		; bytes of the rows 0..211
+	ld	(room),hl
+	ld	hl,1
+	call	VSCR@
+	call	VWAIT@
+	di
+	xor	a
+	out	(99h),a
+	ld	a,8Eh
+	out	(99h),a			; R#14 = 0
+	xor	a
+	out	(99h),a
+	ld	a,40h
+	out	(99h),a
+	ei
+	ret
+
+; (nn) bytes of buf = pairs (count, byte)
+vout:	ld	hl,(nn)
+	srl	h
+	rr	l
+	ld	a,h
+	or	l
+	ret	z
+	ld	d,h
+	ld	e,l
+	ld	hl,buf
+o1:	ld	a,(hl)			; count
+	inc	hl
+	ld	c,a
+	push	hl
+	ld	hl,(room)
+	ld	a,h
+	or	a
+	jr	nz,o4
+	ld	a,l
+	cp	c
+	jr	nc,o4
+	ld	c,l			; only what is left of the screen
+o4:	ld	b,0
+	or	a
+	sbc	hl,bc
+	ld	(room),hl
+	pop	hl
+	ld	a,(hl)
+	inc	hl
+	ld	b,c
+	inc	c
+	dec	c
+	jr	z,o3
+o2:	out	(98h),a
+	nop
+	nop
+	djnz	o2
+o3:	dec	de
+	ld	a,d
+	or	e
+	jr	nz,o1
+	ret
+
+fname:	db	'UI.OVL',0
+pn:	db	0
+fh:	dw	0
+nn:	dw	0
+room:	dw	0
+sk:	ds	4
+left:	ds	2
+buf:	ds	BUFSZ
+	end

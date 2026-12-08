@@ -1,0 +1,189 @@
+;
+; OVL.MAC - R31: the overlay region (OVREG) and the resident stubs of the three window overlays.
+;
+; The region sits right after CK in the link (CK = 0100h-0127h), so OVREG = 0128h and an overlay
+; file made by DRLINK [P0128] has only 28h bytes of filler at its start. Each overlay starts with
+; a table of 3-byte jumps (OVH1/2/3.MAC); the stubs below load the overlay when it is not the one
+; in the region (ovld, UIP6.C) and jump into its table. C arguments: 1st in HL (kept), result in HL.
+; Overlay 1 = SETTINGS (drawsettings, sekey), 2 = HELP (helpload, drawhelp, helpkey), 3 = loadcfg.
+;
+	.z80
+	cseg
+	public	OVREG
+	public	HELPLO, DRAWHE, HELPKE, LOADCF, FNTLD@, DRAWPL, DRAWBR, LFNSCA, SPLASH, ERRFN@, PINIT@, UEXIT@, BGLOAD
+	public	HGINIT
+	extrn	OVLD@
+	public	OVSZ@, OVTAB
+	extrn	?CPSHD, ?DVIHD, ?LAUHL, ?LAUT2, ?LAUT4, ?LAUT6, ?LAUT8, ?SAUHL, ?SAUT2, ?SAUT4, ?SAUT8
+
+OVSZ	equ	03F8h			; R03: 1016 bytes; every overlay must have CODE SIZE <= 03F8h (its .MAP) - ovld copies no more
+
+OVREG:	ds	OVSZ
+
+HELPLO:	push	hl
+	ld	hl,2
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*0
+
+DRAWHE:	push	hl
+	ld	hl,2
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*1
+
+HELPKE:	push	hl
+	ld	hl,2
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*2
+
+LOADCF:	push	hl
+	ld	hl,3
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*0
+
+; EXPCGA: overlay 4 = the FONT table + fntset (UIPOV4.OVL): loaded once at start-up by fntld(), then the
+; region is free for the other overlays (the table no longer costs resident bytes)
+FNTLD@:	push	hl
+	ld	hl,4
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*0
+
+; V2: overlay 5 = the fixed parts of PLAY (entry 0) and BROWSE (entry 1)
+DRAWPL:	push	hl
+	ld	hl,5
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*0
+
+DRAWBR:	push	hl
+	ld	hl,6
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*0
+
+; V2 R02: overlay 7 = the long names of the folder, overlay 8 = the splash
+LFNSCA:	push	bc			; V2 R02: 2 arguments (HL, DE): ovld must not lose DE
+	push	de
+	push	hl
+	ld	hl,7
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbd3
+	pop	hl
+	pop	de
+	pop	bc
+	jp	OVREG+3*0
+
+SPLASH:	push	hl
+	ld	hl,8
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*0
+
+HGINIT:	push	hl
+	ld	hl,6
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*1
+
+; R08: overlay 8 also = PINIT (entry 1) and the exit back to the DOS (entry 2)
+BGLOAD:	push	hl			; R10: overlay 8, entry 3
+	ld	hl,8
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*3
+
+PINIT@:	push	hl
+	ld	hl,8
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*1
+
+UEXIT@:	push	hl
+	ld	hl,8
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbad
+	pop	hl
+	jp	OVREG+3*2
+
+; V2 R02: overlay 9 = the messages of a failed song
+ERRFN@:	push	bc			; V2 R02: 2 arguments (HL, DE): ovld must not lose DE
+	push	de
+	push	hl
+	ld	hl,9
+	call	OVLD@
+	ld	a,h
+	or	l
+	jp	nz,ovbd3
+	pop	hl
+	pop	de
+	pop	bc
+	jp	OVREG+3*0
+
+ovbd3:	pop	hl			; (the stubs that kept 3 registers)
+	pop	de
+	pop	bc
+	ld	hl,-1
+	ret
+
+ovbad:	pop	hl
+	ld	hl,-1			; overlay file missing or unreadable
+	ret
+
+OVSZ@:	dw	OVSZ			; the size of the region, for ovld
+
+; the compiler's runtime helpers the overlays call: the overlays reach them through these jumps (RESSYM.MAC)
+; and the extrn above makes sure they are in the resident link
+OVTAB:	jp	?CPSHD
+	jp	?DVIHD
+	jp	?LAUHL
+	jp	?LAUT2
+	jp	?LAUT4
+	jp	?LAUT6
+	jp	?LAUT8
+	jp	?SAUHL
+	jp	?SAUT2
+	jp	?SAUT4
+	jp	?SAUT8
+
+	end

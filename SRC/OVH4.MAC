@@ -1,0 +1,8 @@
+;
+; OVH4.MAC - EXPCGA: table of jumps at the start of overlay 4 (FONT)
+;
+.z80
+	cseg
+	extrn	fntset
+	jp	fntset
+	end

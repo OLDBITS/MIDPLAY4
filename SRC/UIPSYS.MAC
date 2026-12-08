@@ -1,0 +1,149 @@
+;
+; UIPSYS.MAC - the VDP access routines of MPLAY4 SYSASM.MAC (vwr, vfl, vsetw)
+; copied unchanged for the UI prototype, plus fntld, the C entry of FONT.MAC.
+; Default ports 98h/99h (MPLAY4 reads them from the main ROM with vinit).
+;
+	.z80
+	cseg
+	public	scr0@
+	public	genv@
+	public	vinit@
+	public	vdi@
+	public	vei@
+	public	ffirst@
+	public	fnext@
+	public	getcd@
+	public	dosh@
+	public	dosa@
+	public	dhset@
+	public	dhoff@
+
+; VOID fntld(): writes every character of FONT.MAC to the pattern table
+; fntld@ is now the overlay-4 stub in OVL.MAC (EXPCGA)
+
+; VOID scr0(): R34, at exit: CHGMOD(0) of the main ROM through CALSLT. It re-initialises the text screen and
+; reloads the ROM font into the pattern table (vclr keeps that table, so the program's font would stay on the DOS prompt)
+scr0@:	push	ix
+	push	iy
+	xor	a			; A = screen mode 0
+	ld	iy,(0FCC0h)		; EXPTBL-1: IYH = slot of the main ROM
+	ld	ix,005Fh		; CHGMOD
+	call	001Ch			; CALSLT
+	ei
+	pop	iy
+	pop	ix
+	ld	hl,0
+	ret
+
+; VOID vdi() / vei(): interrupts off/on around a two-byte VDP register or palette write
+vdi@:	di
+	ld	hl,0
+	ret
+vei@:	ei
+	ld	hl,0
+	ret
+
+; int ffirst(spec, buf, attr): MSX-DOS 2 function 40h (find first entry), 0 = found
+; buf = 64-byte entry buffer; the name is at buf+1, the size at buf+21 (4 bytes)
+ffirst@:	push	ix
+	push	de
+	pop	ix			; IX = buffer
+	ex	de,hl			; DE = file specification
+	ld	b,c			; attributes
+	ld	c,40h
+	call	5
+	ld	l,a
+	ld	h,0
+	pop	ix
+	ret
+
+; int fnext(buf): function 41h (find next entry), 0 = found
+fnext@:	push	ix
+	push	hl
+	pop	ix
+	ld	c,41h
+	call	5
+	ld	l,a
+	ld	h,0
+	pop	ix
+	ret
+
+; int getcd(buf): R30, the current folder of the DOS as "A:\path" in buf (3 + 64 bytes + the end 0);
+; function 19h (current drive) and function 59h (get current directory, B = 0 = the current drive,
+; the path comes without the first and the last backslash). 0 = ok
+getcd@:	push	ix
+	push	hl			; HL = buf
+	ld	c,19h
+	call	5			; A = current drive (0 = A:)
+	pop	de			; DE = buf
+	add	a,'A'
+	ld	(de),a
+	inc	de
+	ld	a,':'
+	ld	(de),a
+	inc	de
+	ld	a,'\'
+	ld	(de),a
+	inc	de			; DE = buf + 3
+	ld	b,0
+	ld	c,59h
+	call	5			; A = error code
+	ld	l,a
+	ld	h,0
+	pop	ix
+	ret
+
+; int dosh(func, de): BDOS call, result in HL (e.g. function 18h = login vector, bit n = drive n)
+dosh@:	push	ix
+	ld	c,l
+	call	5
+	pop	ix
+	ret
+
+; VOID dhset(addr) / dhoff(): MSX-DOS 2 function 64h (_DEFER): the handler at addr (C code
+; 3Eh 03h C9h = ld a,3 / ret, kept in the data area: it must not be in page 1) makes disk
+; errors fail the call (code 3 = Fail) instead of asking 'Abort or Retry?'; dhoff restores the default
+dhset@:	push	ix
+	ex	de,hl			; DE = address of the handler (page 2 or 3 only)
+	ld	c,64h
+	call	5
+	pop	ix
+	ret
+
+dhoff@:	push	ix
+	ld	de,0
+	ld	c,64h
+	call	5
+	pop	ix
+	ret
+
+; int dosa(func, de): BDOS call, result in A (e.g. function 0Eh = select disk: A = number of drives)
+dosa@:	push	ix
+	ld	c,l
+	call	5
+	ld	l,a
+	ld	h,0
+	pop	ix
+	ret
+
+; int genv(name, buf, len): MSX-DOS 2 function 6Bh (get environment item), A = error
+genv@:	push	ix
+	ex	de,hl			; DE = name, HL = buffer
+	ld	b,c			; B = size of the buffer
+	ld	c,6Bh
+	call	5
+	ld	l,a
+	ld	h,0
+	pop	ix
+	ret
+
+; VOID vinit(BYTE rdport, BYTE wrport)
+vinit@:	ld	(vrdp),a
+	ld	a,e
+	ld	(vwrp),a
+	ret
+
+vrdp:	defb	98h
+vwrp:	defb	98h
+
+	end

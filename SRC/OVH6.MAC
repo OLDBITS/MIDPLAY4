@@ -1,0 +1,10 @@
+;
+; OVH6.MAC - V2: overlay 6 (fixed parts of BROWSE)
+;
+.z80
+	cseg
+	extrn	DRAWBR
+	jp	DRAWBR
+	extrn	HGINIT
+	jp	HGINIT
+	end

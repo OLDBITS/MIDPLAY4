@@ -1,0 +1,1290 @@
+;
+; OPASM.MAC - YMF278B wave register write and status read for MIDPLAY4
+;
+; MSX-C 1.2 calling convention: arg1 -> HL, arg2 -> DE, result in HL.
+; Preserves IX and IY (they are not used).
+;
+	.z80
+	cseg
+	public	owreg@
+	public	ostat@
+	public	mtsel@
+	public	mfrm2@
+	public	ovscan@
+	public	uzero@,uset@,ucmp@,uadd@,usub@,uad16@
+	public	pscan@,psleft@,ocopy@,mfast@
+
+STAT	equ	0C4h		; YMF278B status port
+WAVA	equ	07Eh		; wave register address port
+WAVD	equ	07Fh		; wave register data port
+
+; int owreg(reg, val): wait for BUSY clear, write reg to the address port,
+; wait for BUSY clear, write val to the data port. 0 = ok, -1 = timeout
+; (256 polls per wait, like OPWAI in OPL4.C). No wait after the data write.
+owreg@:	ld	b,0
+ow1:	in	a,(STAT)
+	rrca			; BUSY (bit 0) -> carry
+	jr	nc,ow2
+	djnz	ow1
+	jr	owerr
+ow2:	ld	a,l
+	out	(WAVA),a
+	ld	b,0
+ow3:	in	a,(STAT)
+	rrca
+	jr	nc,ow4
+	djnz	ow3
+	jr	owerr
+ow4:	ld	a,e
+	out	(WAVD),a
+	ld	hl,0
+	ret
+owerr:	ld	hl,0FFFFh
+	ret
+
+; int ostat(): status register of the YMF278B (0..255)
+ostat@:	in	a,(STAT)
+	ld	l,a
+	ld	h,0
+	ret
+
+; int mtsel(base, count, stride): index of the ready track (ready int at +0)
+; with the smallest tick (U32 lo at +10, hi at +12), -1 if none ready; ties
+; go to the lowest index. count must be 1..32 (0 = forget the sorted list).
+; The ready tracks are kept sorted by (tick, index) in mtord: only the track
+; returned last time changes between calls (its tick grows or it ends), so
+; that one entry is moved back into place. Not reentrant.
+mtsel@:	push	ix
+	ld	a,e
+	or	a
+	jp	z,mtrst
+	ld	(mtbs),hl
+	ld	(mtstr),bc
+	ld	(mtcnt),a
+	ld	a,(mtinit)
+	or	a
+	jp	z,mtbld
+	ld	a,(mtn)
+	or	a
+	jp	z,mtret
+	ld	a,(mtord)
+	call	tptr
+	push	hl
+	pop	ix		; IX = front track
+	ld	a,(ix+0)
+	or	(ix+1)
+	jr	nz,mtmov
+	ld	hl,mtord+1	; front track ended: drop it
+	ld	de,mtord
+	ld	a,(mtn)
+	dec	a
+	ld	(mtn),a
+	jp	z,mtret
+	ld	c,a
+	ld	b,0
+	ldir
+	jp	mtret
+mtmov:	ld	c,0		; C = position of the moving entry
+mtml:	ld	a,(mtn)
+	dec	a
+	ld	b,a
+	ld	a,c
+	cp	b
+	jp	nc,mtret	; last position reached
+	ld	hl,mtord
+	ld	e,c
+	ld	d,0
+	add	hl,de
+	inc	hl
+	ld	a,(hl)		; next entry
+	ld	(mtnx),a
+	call	tptr		; HL = pointer of the next track
+	push	ix
+	pop	de		; DE = pointer of the moving track
+	call	cmpt		; carry: next tick < moving tick
+	jr	c,mtswp
+	jp	nz,mtret
+	ld	hl,mtord	; equal ticks: lower index first
+	ld	e,c
+	ld	d,0
+	add	hl,de
+	ld	b,(hl)
+	ld	a,(mtnx)
+	cp	b
+	jp	nc,mtret
+mtswp:	ld	hl,mtord
+	ld	e,c
+	ld	d,0
+	add	hl,de
+	ld	a,(hl)
+	inc	hl
+	ld	b,(hl)
+	ld	(hl),a
+	dec	hl
+	ld	(hl),b
+	inc	c
+	jr	mtml
+mtret:	ld	a,(mtn)
+	or	a
+	jr	z,mtnon
+	ld	a,(mtord)
+	ld	l,a
+	ld	h,0
+	pop	ix
+	ret
+mtrst:	xor	a
+	ld	(mtinit),a
+mtnon:	ld	hl,0FFFFh
+	pop	ix
+	ret
+
+; build the pointer table and the sorted list
+mtbld:	ld	a,1
+	ld	(mtinit),a
+	ld	hl,(mtbs)
+	ld	de,mtpt
+	ld	a,(mtcnt)
+	ld	b,a
+mtbp:	ld	a,l
+	ld	(de),a
+	inc	de
+	ld	a,h
+	ld	(de),a
+	inc	de
+	push	de
+	ld	de,(mtstr)
+	add	hl,de
+	pop	de
+	djnz	mtbp
+	xor	a
+	ld	(mtn),a
+	ld	c,0
+mtbl:	ld	a,c
+	call	tptr
+	push	hl
+	pop	ix
+	ld	a,(ix+0)
+	or	(ix+1)
+	jp	z,mtbn
+	ld	a,(mtn)
+	ld	b,a		; B = insertion position
+mtbj:	ld	a,b
+	or	a
+	jr	z,mtbq
+	ld	hl,mtord
+	ld	e,b
+	ld	d,0
+	add	hl,de
+	dec	hl
+	ld	a,(hl)
+	call	tptr		; HL = pointer of the entry before
+	push	ix
+	pop	de
+	ex	de,hl		; HL = new track, DE = entry before
+	call	cmpt
+	jr	nc,mtbq		; not below: stop here
+	ld	hl,mtord	; shift the entry before one place up
+	ld	e,b
+	ld	d,0
+	add	hl,de
+	dec	hl
+	ld	a,(hl)
+	inc	hl
+	ld	(hl),a
+	dec	b
+	jr	mtbj
+mtbq:	ld	hl,mtord
+	ld	e,b
+	ld	d,0
+	add	hl,de
+	ld	(hl),c
+	ld	a,(mtn)
+	inc	a
+	ld	(mtn),a
+mtbn:	inc	c
+	ld	a,(mtcnt)
+	cp	c
+	jp	nz,mtbl
+	jp	mtret
+
+; A = track index -> HL = track pointer (from mtpt); clobbers A, DE
+tptr:	ld	l,a
+	ld	h,0
+	add	hl,hl
+	ld	de,mtpt
+	add	hl,de
+	ld	a,(hl)
+	inc	hl
+	ld	h,(hl)
+	ld	l,a
+	ret
+
+; compare the ticks of the tracks at HL and DE: carry = tick(HL) < tick(DE),
+; zero = equal. Keeps BC.
+cmpt:	push	bc
+	ld	bc,13
+	add	hl,bc
+	ex	de,hl
+	add	hl,bc
+	ex	de,hl
+	ld	b,4
+cmp1:	ld	a,(de)
+	cp	(hl)
+	jr	nz,cmpd
+	dec	hl
+	dec	de
+	djnz	cmp1
+	xor	a
+	pop	bc
+	ret
+cmpd:	ccf
+	pop	bc
+	ret
+
+mtinit:	defb	0
+mtn:	defb	0
+mtnx:	defb	0
+mtbs:	defw	0
+mtstr:	defw	0
+mtcnt:	defb	0
+mtord:	defs	32
+mtpt:	defs	64
+; int mfrm2(n, p): p -> unsigned {phase, ratio.lo, ratio.hi, out.lo, out.hi}.
+; Adds n ticks: phase += n*ratio.lo (carries counted), out = n*ratio.hi + carries.
+mfrm2@:	ld	(mfn),hl
+	ld	(mfp),de
+	inc	de
+	inc	de
+	ex	de,hl
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)		; DE = ratio.lo
+	ld	bc,(mfn)
+	call	mul16		; HL = low word, DE = high word
+	push	de
+	ld	bc,(mfp)
+	ld	a,(bc)
+	add	a,l
+	ld	l,a
+	inc	bc
+	ld	a,(bc)
+	adc	a,h
+	ld	h,a		; HL = new phase, carry = overflow into the high word
+	pop	de
+	jr	nc,mf1
+	inc	de
+mf1:	ld	bc,(mfp)
+	ld	a,l
+	ld	(bc),a
+	inc	bc
+	ld	a,h
+	ld	(bc),a
+	ld	(mfc),de	; carries counted so far
+	ld	hl,(mfp)
+	ld	bc,4
+	add	hl,bc
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)		; DE = ratio.hi
+	ld	bc,(mfn)
+	call	mul16
+	ld	bc,(mfc)
+	add	hl,bc
+	jr	nc,mf2
+	inc	de
+mf2:	ld	bc,(mfp)
+	push	hl
+	ld	hl,6
+	add	hl,bc
+	pop	bc		; BC = out.lo
+	ld	(hl),c
+	inc	hl
+	ld	(hl),b
+	inc	hl
+	ld	(hl),e
+	inc	hl
+	ld	(hl),d
+	ld	hl,0
+	ret
+
+; BC * DE -> DE:HL (high:low)
+mul16:	ld	(mfb),de
+	ld	hl,0
+	ld	de,0
+	ld	a,16
+mm1:	add	hl,hl
+	rl	e
+	rl	d
+	sla	c
+	rl	b
+	jr	nc,mm2
+	push	de
+	ld	de,(mfb)
+	add	hl,de
+	pop	de
+	jr	nc,mm2
+	inc	de
+mm2:	dec	a
+	jr	nz,mm1
+	ret
+
+mfn:	defw	0
+mfp:	defw	0
+mfc:	defw	0
+mfb:	defw	0
+; int ovscan(start, key, base): index (>= start) of the first voice that is
+; used, not armed, with channel == key>>8 and note == key&255; -1 if none.
+; Voices are 64 bytes (channel +0, note +2, used +6, armed +10), 24 of them.
+ovscan@:	push	ix
+	ld	a,l
+	cp	24
+	jr	nc,ovnon
+	ld	(ovi),a
+	ld	h,0
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl		; start * 64
+	add	hl,bc
+	push	hl
+	pop	ix
+	ld	a,24
+	ld	hl,ovi
+	sub	(hl)
+	ld	b,a			; B = voices left
+	ld	c,(hl)			; C = index
+	ld	h,d			; H = channel
+	ld	l,e			; L = note
+	ld	de,64
+ovlop:	ld	a,(ix+2)		; the note first: most voices differ
+	cp	l
+	jr	nz,ovnx
+	ld	a,(ix+0)
+	cp	h
+	jr	nz,ovnx
+	ld	a,(ix+6)
+	or	(ix+7)
+	jr	z,ovnx
+	ld	a,(ix+10)
+	or	(ix+11)
+	jr	nz,ovnx
+	ld	l,c
+	ld	h,0
+	pop	ix
+	ret
+ovnx:	add	ix,de
+	inc	c
+	djnz	ovlop
+ovnon:	ld	hl,0FFFFh
+	pop	ix
+	ret
+ovi:	defb	0
+; ---- 32-bit helpers (U32 = lo word at +0, hi word at +2), same results as the
+; former C versions in U32.C ----
+; int UZERO(p)
+uzero@:	xor	a
+	ld	(hl),a
+	inc	hl
+	ld	(hl),a
+	inc	hl
+	ld	(hl),a
+	inc	hl
+	ld	(hl),a
+	ld	h,a
+	ld	l,a
+	ret
+
+; int USET(p, n): lo = n, hi = 0
+uset@:	ld	(hl),e
+	inc	hl
+	ld	(hl),d
+	inc	hl
+	xor	a
+	ld	(hl),a
+	inc	hl
+	ld	(hl),a
+	ld	h,a
+	ld	l,a
+	ret
+
+; int UCMP(l, r): -1, 0 or 1
+ucmp@:	inc	hl
+	inc	hl
+	inc	hl
+	inc	de
+	inc	de
+	inc	de
+	ld	b,4
+uc1:	ld	a,(de)
+	cp	(hl)		; right - left
+	jr	nz,uc2
+	dec	hl
+	dec	de
+	djnz	uc1
+	ld	hl,0
+	ret
+uc2:	jr	c,uc3		; right < left
+	ld	hl,0FFFFh
+	ret
+uc3:	ld	hl,1
+	ret
+
+; int UADD(l, r): l += r, -1 on overflow
+uadd@:	ld	a,(de)
+	add	a,(hl)
+	ld	(hl),a
+	inc	hl
+	inc	de
+	ld	a,(de)
+	adc	a,(hl)
+	ld	(hl),a
+	inc	hl
+	inc	de
+	ld	a,(de)
+	adc	a,(hl)
+	ld	(hl),a
+	inc	hl
+	inc	de
+	ld	a,(de)
+	adc	a,(hl)
+	ld	(hl),a
+	sbc	hl,hl		; carry -> -1, else 0
+	ret
+
+; int USUB(l, r): l -= r, -1 (l unchanged) if l < r
+usub@:	push	hl
+	push	de
+	ld	a,(hl)
+	ld	b,a
+	ld	a,(de)
+	ld	c,a
+	ld	a,b
+	sub	c
+	ld	(hl),a
+	inc	hl
+	inc	de
+	ld	a,(de)
+	ld	c,a
+	ld	a,(hl)
+	sbc	a,c
+	ld	(hl),a
+	inc	hl
+	inc	de
+	ld	a,(de)
+	ld	c,a
+	ld	a,(hl)
+	sbc	a,c
+	ld	(hl),a
+	inc	hl
+	inc	de
+	ld	a,(de)
+	ld	c,a
+	ld	a,(hl)
+	sbc	a,c
+	ld	(hl),a
+	pop	de
+	pop	hl
+	jr	c,usb1
+	ld	hl,0
+	ret
+usb1:	ld	a,(de)		; borrow: put l back
+	add	a,(hl)
+	ld	(hl),a
+	inc	hl
+	inc	de
+	ld	a,(de)
+	adc	a,(hl)
+	ld	(hl),a
+	inc	hl
+	inc	de
+	ld	a,(de)
+	adc	a,(hl)
+	ld	(hl),a
+	inc	hl
+	inc	de
+	ld	a,(de)
+	adc	a,(hl)
+	ld	(hl),a
+	ld	hl,0FFFFh
+	ret
+
+; int UAD16(p, n): p += n, -1 on overflow
+uad16@:	ld	a,(hl)
+	add	a,e
+	ld	(hl),a
+	inc	hl
+	ld	a,(hl)
+	adc	a,d
+	ld	(hl),a
+	jr	nc,ua1
+	inc	hl
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	inc	de
+	ld	a,d
+	or	e
+	jr	z,ua2
+	ld	(hl),d
+	dec	hl
+	ld	(hl),e
+ua1:	ld	hl,0
+	ret
+ua2:	ld	hl,0FFFFh
+	ret
+
+; PATCH zone helpers (PATCH records are 17 bytes: keymin at +0, keymax at +1)
+; PATCH *pscan(p, n, note): the first record among the n from p with keymin <= note <= keymax,
+; 0 if none. The number of records after the one found is kept for psleft().
+pscan@:	ld	a,d
+	or	e
+	jr	z,pscnon
+pscl:	ld	a,c			; note
+	cp	(hl)			; note - keymin
+	jr	c,pscnx			; note < keymin
+	inc	hl
+	ld	a,(hl)			; keymax
+	dec	hl
+	cp	c			; keymax - note
+	jr	c,pscnx			; keymax < note
+	dec	de			; records left after this one
+	ld	(pslef),de
+	ret
+pscnx:	ld	a,l
+	add	a,17
+	ld	l,a
+	jr	nc,pscn2
+	inc	h
+pscn2:	dec	de
+	ld	a,d
+	or	e
+	jr	nz,pscl
+pscnon:	ld	hl,0
+	ld	(pslef),hl
+	ret
+
+; int psleft(): records left after the one pscan returned
+psleft@: ld	hl,(pslef)
+	ret
+pslef:	defw	0
+
+; void ocopy(dst, src, n): n bytes (n > 0) from src to dst (no overlap)
+ocopy@:	ex	de,hl			; HL = src, DE = dst
+	ld	a,b
+	or	c
+	ret	z
+	ldir
+	ret
+
+; int mfast(t): decodes the next event of a track (the fast path of MLOAD in MIDIU.C) straight from
+; the track buffer when it holds at least 8 more bytes: a delta of 1 or 2 bytes and a channel
+; message (running status included). For anything else (meta, sysex, longer delta, a data byte
+; >= 128, short buffer) nothing is changed and 0 is returned: the C code reads the event byte by
+; byte. 1 = the event is loaded (ready, kind, status, d1, d2, running, tick, pos, bpos).
+; MTRACK offsets for MBUFSZ 96 (MIDIU.C checks sizeof(MTRACK) == 128): ready 0, pos 2, tick 10,
+; buf 18, bpos 114, bcnt 116, running 118, kind 120, status 122, d1 124, d2 126.
+mfast@:	push	ix
+	push	hl
+	pop	ix			; IX = track
+	ld	l,(ix+114)		; bpos
+	ld	h,(ix+115)
+	ld	e,(ix+116)		; bcnt
+	ld	d,(ix+117)
+	ex	de,hl			; HL = bcnt, DE = bpos
+	or	a
+	sbc	hl,de			; HL = bytes left in the buffer
+	ld	a,h
+	or	a
+	jr	nz,mfa1
+	ld	a,l
+	cp	8
+	jp	c,mfno
+mfa1:	push	ix
+	pop	hl
+	ld	bc,18
+	add	hl,bc
+	add	hl,de			; HL = next byte of the buffer
+	push	hl			; the start, to count the bytes used
+	ld	a,(hl)			; delta
+	inc	hl
+	bit	7,a
+	jr	z,mfd1
+	and	7Fh
+	ld	d,a
+	ld	a,(hl)
+	inc	hl
+	bit	7,a
+	jp	nz,mfno2		; 3 bytes or more: slow path
+	srl	d			; D = high byte, CF = bit 0 of it
+	jr	nc,mfd0
+	or	80h
+mfd0:	ld	c,a
+	ld	b,d			; BC = delta
+	jr	mfd3
+mfd1:	ld	c,a
+	ld	b,0
+mfd3:	ld	a,(hl)			; status or first data byte
+	inc	hl
+	cp	0F0h
+	jp	nc,mfno2		; meta, sysex, real time
+	bit	7,a
+	jr	nz,mfst
+	ld	d,a			; running status: D = d1
+	ld	a,(ix+118)
+	cp	80h
+	jp	c,mfno2
+	cp	0F0h
+	jp	nc,mfno2
+	ld	e,a			; E = status
+	jr	mfd2
+mfst:	ld	e,a			; E = status
+	ld	d,(hl)			; D = d1
+	inc	hl
+	bit	7,d
+	jp	nz,mfno2
+mfd2:	ld	a,e
+	and	0F0h
+	cp	0C0h
+	jr	z,mfn2			; program change and channel pressure: one data byte
+	cp	0D0h
+	jr	z,mfn2
+	ld	a,(hl)			; d2
+	inc	hl
+	bit	7,a
+	jp	nz,mfno2
+	jr	mfzc
+mfn2:	xor	a
+mfzc:	ld	(ix+126),a		; d2
+	xor	a
+	ld	(ix+127),a
+	ld	(ix+125),a
+	ld	(ix+123),a
+	ld	(ix+121),a
+	ld	(ix+119),a
+	ld	(ix+1),a
+	ld	(ix+124),d		; d1
+	ld	(ix+122),e		; status
+	ld	(ix+118),e		; running
+	ld	a,e
+	and	0F0h
+	ld	(ix+120),a		; kind
+	ld	(ix+0),1		; ready
+	pop	de			; the start
+	or	a
+	sbc	hl,de			; HL = bytes used
+	ex	de,hl			; DE = bytes used
+	ld	l,(ix+114)
+	ld	h,(ix+115)
+	add	hl,de
+	ld	(ix+114),l
+	ld	(ix+115),h		; bpos += used
+	ld	l,(ix+2)
+	ld	h,(ix+3)
+	add	hl,de
+	ld	(ix+2),l
+	ld	(ix+3),h
+	jr	nc,mfzp
+	inc	(ix+4)
+	jr	nz,mfzp
+	inc	(ix+5)			; pos += used (32 bits)
+mfzp:	ld	l,(ix+10)
+	ld	h,(ix+11)
+	add	hl,bc
+	ld	(ix+10),l
+	ld	(ix+11),h
+	jr	nc,mft
+	inc	(ix+12)
+	jr	nz,mft
+	inc	(ix+13)			; tick += delta (32 bits)
+mft:	ld	hl,1
+	pop	ix
+	ret
+mfno2:	pop	hl			; the saved start
+mfno:	ld	hl,0
+	pop	ix
+	ret
+
+; int mprun(px): the Preparing loop of MIDIU.C (MPREPARE) for the usual events. px -> 24 words:
+;   0..4 phase, ratio.lo, ratio.hi, out.lo, out.hi (mfrm2)   5,6 mnow (U32)   7,8 pdel (U32)
+;   9,10 total (U32)   11 evb   12 evp (bytes, < 128 on entry)   13 nev   14 notes
+;   15 track base (MTRACK, 128 bytes each)   16 track count   17 track index (result)   18 countdown
+; Loop: pick the earliest track (mtsel), add the ticks to the frames (mfrm2), store the 4-byte event
+; [status][d1][d2][delta frames] and load the next event of that track (mfast). Returns to C with
+; 0 = no track left, -1 = error (tick order), 1 = event C must handle (tempo, aftertouch), 2 = the gap
+; needs wait events, 3 = the next event needs the slow path (MLOADT), 4 = evb is full, 5 = countdown
+; ended. For 1, 2 and 3 C calls MLOADT for the track px[17] after handling the event.
+	public	mprun@
+mprun@:	push	ix
+	push	iy
+	push	hl
+	pop	iy			; IY = px
+prl:	ld	l,(iy+30)
+	ld	h,(iy+31)		; track base
+	ld	e,(iy+32)
+	ld	d,0			; count
+	ld	bc,128
+	call	mtsel@
+	ld	a,h
+	and	l
+	inc	a
+	jp	z,prend			; HL = FFFF: none left
+	ld	a,l
+	ld	(iy+34),a
+	ld	(iy+35),0
+	call	tptr			; HL = track pointer
+	push	hl
+	pop	ix			; IX = track
+	ld	a,(ix+10)		; delta = tick - mnow
+	sub	(iy+10)
+	ld	c,a
+	ld	a,(ix+11)
+	sbc	a,(iy+11)
+	ld	b,a
+	ld	a,(ix+12)
+	sbc	a,(iy+12)
+	ld	e,a
+	ld	a,(ix+13)
+	sbc	a,(iy+13)
+	ld	d,a
+	jp	c,prerr			; tick below mnow
+	ld	a,d
+	or	e
+	jp	nz,prerr		; more than 65535 ticks
+	ld	a,b
+	or	c
+	jp	z,prnod
+	push	bc
+	pop	hl			; HL = ticks
+	push	iy
+	pop	de			; DE = px (phase, ratio, out)
+	call	mfrm2@
+	ld	l,(iy+6)
+	ld	h,(iy+7)		; out.lo
+	ld	e,(iy+8)
+	ld	d,(iy+9)		; out.hi
+	ld	a,(iy+14)		; pdel += out
+	add	a,l
+	ld	(iy+14),a
+	ld	a,(iy+15)
+	adc	a,h
+	ld	(iy+15),a
+	ld	a,(iy+16)
+	adc	a,e
+	ld	(iy+16),a
+	ld	a,(iy+17)
+	adc	a,d
+	ld	(iy+17),a
+	ld	a,(iy+18)		; total += out
+	add	a,l
+	ld	(iy+18),a
+	ld	a,(iy+19)
+	adc	a,h
+	ld	(iy+19),a
+	ld	a,(iy+20)
+	adc	a,e
+	ld	(iy+20),a
+	ld	a,(iy+21)
+	adc	a,d
+	ld	(iy+21),a
+	ld	a,(ix+10)		; mnow = tick
+	ld	(iy+10),a
+	ld	a,(ix+11)
+	ld	(iy+11),a
+	ld	a,(ix+12)
+	ld	(iy+12),a
+	ld	a,(ix+13)
+	ld	(iy+13),a
+prnod:	ld	a,(ix+121)
+	or	a
+	jp	nz,prsp			; tempo (kind 256)
+	ld	a,(ix+120)
+	cp	80h
+	jr	z,prok
+	cp	90h
+	jr	z,prok
+	cp	0B0h
+	jr	z,prok
+	cp	0C0h
+	jr	z,prok
+	cp	0E0h
+	jr	z,prok
+prsp:	ld	hl,1
+	jp	prret
+prok:	ld	a,(iy+17)
+	or	(iy+16)
+	or	(iy+15)
+	jp	nz,prlong
+	ld	a,(iy+14)
+	cp	255
+	jp	nc,prlong
+	ld	l,(iy+22)		; HL = evb + evp
+	ld	h,(iy+23)
+	ld	e,(iy+24)
+	ld	d,(iy+25)
+	add	hl,de
+	ld	a,(ix+122)
+	ld	(hl),a			; status
+	inc	hl
+	ld	a,(ix+124)
+	ld	(hl),a			; d1
+	inc	hl
+	ld	a,(ix+126)
+	ld	c,a
+	ld	(hl),a			; d2
+	inc	hl
+	ld	a,(iy+14)
+	ld	(hl),a			; delta frames
+	xor	a
+	ld	(iy+14),a		; pdel = 0
+	ld	a,e
+	add	a,4
+	ld	(iy+24),a		; evp += 4 (evp < 128)
+	inc	(iy+26)
+	jr	nz,prn1
+	inc	(iy+27)			; nev++
+prn1:	ld	a,(ix+120)
+	cp	90h
+	jr	nz,prn2
+	ld	a,c
+	or	a
+	jr	z,prn2
+	inc	(iy+28)
+	jr	nz,prn2
+	inc	(iy+29)			; notes++
+prn2:	xor	a
+	ld	(ix+0),a		; not ready until the next event is loaded
+	push	ix
+	pop	hl
+	call	mfast@
+	ld	a,h
+	or	l
+	jr	z,prslow
+	dec	(iy+36)
+	jr	z,pr5
+	ld	a,(iy+24)
+	cp	128
+	jp	c,prl
+	ld	hl,4
+	jp	prret
+prlong:	ld	hl,2
+	jp	prret
+prslow:	ld	hl,3
+	jp	prret
+pr5:	ld	hl,5
+	jp	prret
+prerr:	ld	hl,0FFFFh
+	jp	prret
+prend:	ld	hl,0
+prret:	pop	iy
+	pop	ix
+	ret
+
+; int uppfa(v, cbend, crng): the pitch registers of a voice (UPPIT in OPL4U.C) for key scale 100 or 0.
+; Returns (reg 38h value << 8) | (reg 20h value), or -1 (never a valid result: the low nibble of the
+; first value is at most 7) when the key scale is another one: the C code does that case.
+; Voice: channel +0, note +2, patch at +16 (tone +18, pitch +20, keyscale +22). cbend: 16 unsigned,
+; crng: 16 chars. Same 16-bit arithmetic as the C version.
+	public	uppfa@
+uppfa@:	push	ix
+	push	hl
+	pop	ix			; IX = voice
+	ld	(upcb),de
+	ld	(upcr),bc
+	ld	c,(ix+0)		; C = channel
+	ld	a,(ix+22)		; key scale
+	ld	hl,0
+	or	a
+	jr	z,upks			; 0: pitch 0
+	cp	100
+	jr	z,upk1
+	ld	hl,0FFFFh		; another key scale: the C code
+	pop	ix
+	ret
+upk1:	ld	a,(ix+2)		; note
+	ld	b,a
+	ld	a,c
+	cp	9
+	jr	nz,upn1
+	ld	b,60
+upn1:	ld	a,b
+	sub	60			; d = note - 60
+	ld	l,a
+	ld	h,0
+	jr	nc,upk2
+	ld	h,0FFh
+upk2:	add	hl,hl			; d * 128
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+upks:	ld	de,7680		; + 60 * 128
+	add	hl,de
+	ld	e,(ix+20)
+	ld	d,(ix+21)
+	add	hl,de			; + patch pitch
+	push	hl
+	ld	hl,(upcb)		; bend = cbend[ch] - 8192
+	ld	a,c
+	add	a,a
+	ld	e,a
+	ld	d,0
+	add	hl,de
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	ld	hl,0E000h		; -8192
+	add	hl,de
+	ld	a,h
+	or	l
+	jp	z,upnb
+	ex	de,hl			; DE = bend
+	ld	hl,(upcr)
+	ld	b,0
+	add	hl,bc			; BC = channel (B = 0)
+	ld	b,(hl)			; B = range
+	ld	c,0			; C = sign: 0 positive
+	bit	7,d
+	jr	z,upbp
+	xor	a
+	sub	e
+	ld	e,a
+	ld	a,0
+	sbc	a,d
+	ld	d,a			; DE = |bend|
+	ld	c,1
+upbp:	ld	a,e			; low 6 bits
+	and	63
+	ld	(uplo),a
+	ld	a,e			; DE >> 6 = (D << 2) | (E >> 6)
+	rlca
+	rlca
+	and	3
+	ld	e,a
+	ld	a,d
+	add	a,a
+	add	a,a
+	or	e			; A = high part (<= 128)
+	ld	e,a
+	ld	d,0
+	ld	hl,0
+	ld	a,b
+	or	a
+	jr	z,upm1
+	push	bc
+upm0:	add	hl,de			; HL = high part * range
+	djnz	upm0
+	pop	bc
+upm1:	push	hl
+	ld	a,(uplo)		; (low6 * range) >> 6
+	ld	e,a
+	ld	d,0
+	ld	hl,0
+	ld	a,b
+	or	a
+	jr	z,upm3
+	push	bc
+upm2:	add	hl,de
+	djnz	upm2
+	pop	bc
+upm3:	ld	a,l			; HL >> 6
+	rlca
+	rlca
+	and	3
+	ld	l,a
+	ld	a,h
+	add	a,a
+	add	a,a
+	or	l
+	ld	l,a
+	ld	h,0
+	pop	de			; DE = high part * range
+	add	hl,de			; HL = delta
+	pop	de			; DE = pitch
+	ld	a,c
+	or	a
+	jr	z,upad
+	ex	de,hl
+	or	a
+	sbc	hl,de			; pitch - delta
+	jr	upcl
+upad:	add	hl,de			; pitch + delta
+	jr	upcl
+upnb:	pop	hl			; HL = pitch
+upcl:	bit	7,h
+	jr	z,upc1
+	ld	hl,0
+	jr	upc2
+upc1:	ld	a,h
+	cp	60h			; pitch >= 24576?
+	jr	c,upc2
+	ld	hl,24575
+upc2:	ld	a,l			; frac = L & 127, semi = pitch >> 7
+	and	127
+	ld	(upfr),a
+	ld	a,l
+	rlca
+	and	1
+	ld	b,a
+	ld	a,h
+	add	a,a
+	or	b
+	ld	b,a			; B = semi
+	ld	c,0			; C = octave
+upd:	ld	a,b
+	cp	12
+	jr	c,upd2
+	sub	12
+	ld	b,a
+	inc	c
+	jr	upd
+upd2:	ld	a,c
+	ld	(upoc),a
+	ld	l,b
+	ld	h,0
+	add	hl,hl
+	ld	de,upfnt
+	add	hl,de			; HL -> fntab[semi]
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)			; DE = fn0
+	inc	hl
+	ld	a,(hl)			; fn1 low byte
+	sub	e			; A = fn1 - fn0 (<= 119)
+	push	de			; fn0
+	ld	c,a
+	ld	a,(upfr)
+	ld	e,a
+	ld	d,0			; DE = frac
+	ld	a,c			; A = diff
+	ld	hl,0
+	ld	b,8
+upml:	add	hl,hl
+	rlca
+	jr	nc,upm5
+	add	hl,de
+upm5:	djnz	upml			; HL = diff * frac
+	ld	a,l			; d = HL >> 7
+	rlca
+	and	1
+	ld	l,a
+	ld	a,h
+	add	a,a
+	or	l
+	ld	l,a
+	ld	h,0
+	pop	de			; fn0
+	add	hl,de			; HL = fnum
+	ld	a,h
+	cp	4			; fnum >= 1024?
+	jr	c,upf1
+	ld	hl,1023
+upf1:	ld	a,l			; (fnum >> 7) & 7
+	rlca
+	and	1
+	ld	b,a
+	ld	a,h
+	add	a,a
+	or	b
+	and	7
+	ld	b,a
+	ld	a,(upoc)
+	add	a,8
+	and	15
+	add	a,a
+	add	a,a
+	add	a,a
+	add	a,a
+	or	b
+	ld	d,a			; register 38h
+	ld	a,l
+	add	a,a
+	and	0FEh
+	ld	e,a
+	ld	a,(ix+19)
+	and	1
+	or	e			; register 20h
+	ld	l,a
+	ld	h,d
+	pop	ix
+	ret
+upcb:	defw	0
+upcr:	defw	0
+uplo:	defb	0
+upfr:	defb	0
+upoc:	defb	0
+upfnt:	defw	0,61,126,194,267,343,424,509,598,694,796,905,1024
+
+; int ofnext(start, mask, voices): index (>= start) of the next voice that is in use and whose
+; channel bit is in mask (bit n = channel n); -1 if none. For OPFLUSH in OPL4U.C (voices are 64
+; bytes, channel +0, used +6).
+	public	ofnext@
+ofnext@:push	ix
+	ld	a,l
+	cp	24
+	jr	nc,ofnon
+	ld	(ofi),a
+	ld	(ofm),de
+	ld	h,0
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,bc
+	push	hl
+	pop	ix
+	ld	a,24
+	ld	hl,ofi
+	sub	(hl)
+	ld	b,a
+	ld	c,(hl)
+	ld	de,64
+oflop:	ld	a,(ix+6)
+	or	(ix+7)
+	jr	z,ofnx
+	ld	a,(ix+0)
+	add	a,a
+	ld	l,a
+	ld	h,0
+	push	de
+	ld	de,ofbit
+	add	hl,de
+	ld	e,(hl)
+	inc	hl
+	ld	d,(hl)
+	ld	hl,(ofm)
+	ld	a,e
+	and	l
+	ld	l,a
+	ld	a,d
+	and	h
+	or	l
+	pop	de
+	jr	z,ofnx
+	ld	l,c
+	ld	h,0
+	pop	ix
+	ret
+ofnx:	add	ix,de
+	inc	c
+	djnz	oflop
+ofnon:	ld	hl,0FFFFh
+	pop	ix
+	ret
+ofi:	defb	0
+ofm:	defw	0
+ofbit:	defw	1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192,16384,8000h
+
+; int fm1w(reg, value): FM register write through ports C4h/C5h (FM1W in OPL4U.C): wait for BUSY
+; clear, address, wait, data, wait. 0 = ok, -1 = timeout (256 polls per wait).
+	public	fmw1@
+fmw1@:	ld	b,0
+fw1:	in	a,(0C4h)
+	rrca
+	jr	nc,fw2
+	djnz	fw1
+	jr	fwerr
+fw2:	ld	a,l
+	out	(0C4h),a
+	ld	b,0
+fw3:	in	a,(0C4h)
+	rrca
+	jr	nc,fw4
+	djnz	fw3
+	jr	fwerr
+fw4:	ld	a,e
+	out	(0C5h),a
+	ld	b,0
+fw5:	in	a,(0C4h)
+	rrca
+	jr	nc,fw6
+	djnz	fw5
+	jr	fwerr
+fw6:	ld	hl,0
+	ret
+fwerr:	ld	hl,0FFFFh
+	ret
+
+; int ofree(start, voices): index of the first voice not in use (used, +6, is 0), looking at 24 voices
+; from start and wrapping; -1 if all are in use. ofarm(start, voices): the same for armed (+10).
+	public	ofree@,ofarm@
+ofree@:	push	ix
+	ld	a,l
+	ld	(ofs),a
+	ld	(ofb),de
+	ld	l,a
+	ld	h,0
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,de
+	push	hl
+	pop	ix
+	ld	c,a
+	ld	b,24
+	ld	de,64
+ofl:	ld	a,(ix+6)
+	or	(ix+7)
+	jr	z,off
+	add	ix,de
+	inc	c
+	ld	a,c
+	cp	24
+	jr	c,ofl2
+	ld	c,0
+	ld	ix,(ofb)
+ofl2:	djnz	ofl
+	ld	hl,0FFFFh
+	pop	ix
+	ret
+off:	ld	l,c
+	ld	h,0
+	pop	ix
+	ret
+ofarm@:	push	ix
+	ld	a,l
+	ld	(ofs),a
+	ld	(ofb),de
+	ld	l,a
+	ld	h,0
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl
+	add	hl,de
+	push	hl
+	pop	ix
+	ld	c,a
+	ld	b,24
+	ld	de,64
+ofa:	ld	a,(ix+10)
+	or	(ix+11)
+	jr	z,ofaf
+	add	ix,de
+	inc	c
+	ld	a,c
+	cp	24
+	jr	c,ofa2
+	ld	c,0
+	ld	ix,(ofb)
+ofa2:	djnz	ofa
+	ld	hl,0FFFFh
+	pop	ix
+	ret
+ofaf:	ld	l,c
+	ld	h,0
+	pop	ix
+	ret
+ofs:	defb	0
+ofb:	defw	0
+	end

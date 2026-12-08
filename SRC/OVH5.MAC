@@ -1,0 +1,8 @@
+;
+; OVH5.MAC - V2: overlay 5 (fixed parts of PLAY)
+;
+.z80
+	cseg
+	extrn	DRAWPL
+	jp	DRAWPL
+	end
